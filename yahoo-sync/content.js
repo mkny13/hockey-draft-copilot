@@ -12,6 +12,8 @@
   let autoDraft = false;
   let latestEval = null;
   let autoAttempt = { pick: null, count: 0, at: 0 };
+  let clockMismatch = { pick: null, since: 0 };
+  let lastAutopickOff = 0;
 
   let wsClient = null;
   let wsReconnectTimer = null;
@@ -689,6 +691,38 @@
     return true;
   }
 
+  // ESPN's own "On the Clock: Pick N" header is the authority on the pick number. The server's
+  // running counter can drift (missed or duplicated picks), which would hide your turn, so correct
+  // it once the disagreement has lasted long enough that in-flight picks have landed.
+  function syncClockPick() {
+    if (!isEspn || !latestEval) return;
+    const el = document.querySelector(".on-the-clock");
+    const m = el && el.textContent.match(/pick\s*(\d+)/i);
+    if (!m) return;
+    const n = parseInt(m[1], 10);
+    if (latestEval.currentPick === n) { clockMismatch = { pick: null, since: 0 }; return; }
+    const now = Date.now();
+    if (clockMismatch.pick !== n) { clockMismatch = { pick: n, since: now }; return; }
+    if (now - clockMismatch.since < 4000) return;
+    clockMismatch = { pick: null, since: 0 };
+    console.log(`[Draft Co-Pilot] Server pick ${latestEval.currentPick} != ESPN pick ${n}; correcting.`);
+    fetch(`${syncBaseUrl}/api/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPick: n })
+    }).catch(() => {});
+  }
+
+  // ESPN re-enables Autopick for you whenever a clock lapses, and it then drafts before the engine can.
+  function keepEspnAutopickOff() {
+    if (!autoDraft || !isEspn) return;
+    const btn = document.querySelector("button.autopick-btn");
+    if (!btn || !/disable autopick/i.test(btn.textContent) || Date.now() - lastAutopickOff < 5000) return;
+    lastAutopickOff = Date.now();
+    btn.click();
+    setHudMsg("Auto-draft: turned ESPN autopick off so the engine picks.", "#d29922");
+  }
+
   function maybeAutoDraft() {
     if (!autoDraft || !isEspn || !latestEval || !latestEval.onTheClock || latestEval.draftComplete) return;
     if (!espnOnTheClock()) return;
@@ -732,6 +766,8 @@
     checkSessionUrlChange();
     injectBadge();
     scanAndSyncAllPicks(false);
+    syncClockPick();
+    keepEspnAutopickOff();
     maybeAutoDraft();
   }, 1000);
 
