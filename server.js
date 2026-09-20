@@ -89,7 +89,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // Default draft state
 const defaultState = {
   currentPick: 1,
-  slot: 5,
+  slot: 8,
   teams: 8,
   stdDev: 7.0,
   rosterLimits: leagueRosterLimits(),

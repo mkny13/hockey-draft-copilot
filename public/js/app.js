@@ -8,7 +8,7 @@
     evalResult: null,
     // Server-synced state:
     currentPick: 1,
-    slot: 5,
+    slot: 8,
     teams: 8,
     stdDev: 7.0,
     rosterLimits: { C: 4, LW: 4, RW: 4, D: 4, G: 2 },
@@ -329,7 +329,7 @@
   function applyServerState(s) {
     if (!s) return;
     state.currentPick = s.currentPick || 1;
-    state.slot = s.slot || 5;
+    state.slot = s.slot || 8;
     state.teams = s.teams || 8;
     state.stdDev = s.stdDev || 7.0;
     state.drafted = s.drafted || {};

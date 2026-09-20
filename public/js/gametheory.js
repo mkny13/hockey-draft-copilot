@@ -247,7 +247,7 @@
    */
   function evaluateBoard(rows, options) {
     var currentPick = options.currentPick || 1;
-    var slot = options.slot || 5;
+    var slot = options.slot || 8;
     var teams = options.teams || 8;
     var stdDev = options.stdDev || 7.0;
     var draftedSet = options.drafted || {};
