@@ -9,6 +9,10 @@
   let currentResetId = null;
   let currentSessionUrl = window.location.href;
 
+  let autoDraft = false;
+  let latestEval = null;
+  let autoAttempt = { pick: null, count: 0, at: 0 };
+
   let wsClient = null;
   let wsReconnectTimer = null;
 
@@ -60,7 +64,11 @@
   function handleServerWsMessage(data) {
     if (!data || !data.type) return;
 
-    if (data.evaluation) renderEvaluation(data.evaluation);
+    if (data.evaluation) {
+      renderEvaluation(data.evaluation);
+      latestEval = data.evaluation;
+      maybeAutoDraft();
+    }
 
     if (data.type === "INIT_STATE" && data.state) {
       syncFromServerState(data.state);
@@ -208,6 +216,9 @@
             <button id="copilot-quick-send" class="hud-btn primary" style="padding:4px 8px;">Add</button>
           </div>
         </div>
+        <label style="display:flex; align-items:center; gap:6px; margin-top:10px; font-size:11px; color:#c9d1d9; cursor:pointer;" title="When it is your turn, click DRAFT for the top available short-list player">
+          <input type="checkbox" id="copilot-autodraft"> 🤖 Auto-draft my picks (ESPN)
+        </label>
         <div id="hud-status-msg" style="font-size:10px; color:#8b949e; margin-top:6px; min-height:14px;"></div>
         <div class="hud-section">
           <div id="hud-headline" class="hud-headline">Waiting for Co-Pilot...</div>
@@ -270,6 +281,17 @@
       });
     }
 
+    const autoBox = document.getElementById("copilot-autodraft");
+    if (autoBox) {
+      autoBox.checked = autoDraft;
+      autoBox.addEventListener("change", () => {
+        autoDraft = autoBox.checked;
+        try { chrome.storage.local.set({ autoDraft }); } catch (e) {}
+        setHudMsg(autoDraft ? "Auto-draft ON: will click DRAFT when you are on the clock." : "Auto-draft off.", autoDraft ? "#d29922" : "#8b949e");
+        if (autoDraft) maybeAutoDraft();
+      });
+    }
+
     const quickInput = document.getElementById("copilot-quick-input");
     const quickSend = document.getElementById("copilot-quick-send");
     function handleQuickSend() {
@@ -313,7 +335,10 @@
 
   // 3. Storage & Background Connection Handlers
   if (chrome && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get(["syncUrl", "status"], (data) => {
+    chrome.storage.local.get(["syncUrl", "status", "autoDraft"], (data) => {
+      autoDraft = !!(data && data.autoDraft);
+      const box = document.getElementById("copilot-autodraft");
+      if (box) box.checked = autoDraft;
       if (data && data.syncUrl) {
         syncBaseUrl = data.syncUrl.replace(/\/$/, "");
         syncWsUrl = syncBaseUrl.replace(/^http/, "ws");
@@ -621,6 +646,78 @@
     return allFound;
   }
 
+
+  // 12. Opt-in auto-draft (ESPN only). Fires only when BOTH the server says it is your pick AND
+  // ESPN's own banner says "You are on the clock", so a wrong draft slot in the app cannot make
+  // it pick for someone else. One attempt per pick number, at most two tries.
+  const DRAFT_BTN = "button.action-btn.Button--draft";
+  const normName = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+
+  function setHudMsg(text, color) {
+    const el = document.getElementById("hud-status-msg");
+    if (el) { el.textContent = text; el.style.color = color || "#8b949e"; }
+  }
+
+  function espnOnTheClock() {
+    return /you are on the clock/i.test(document.body ? document.body.textContent : "");
+  }
+
+  // The row's own DRAFT button: nearest ancestor holding exactly one of them and a player link
+  function findDraftButton(name) {
+    const want = normName(name);
+    const buttons = document.querySelectorAll(DRAFT_BTN);
+    for (let i = 0; i < buttons.length; i++) {
+      let row = buttons[i].parentElement;
+      while (row && row.querySelectorAll(DRAFT_BTN).length === 1) {
+        const link = row.querySelector("a");
+        if (link) {
+          if (normName(link.textContent) === want) return buttons[i];
+          break;
+        }
+        row = row.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function setPlayerSearch(value) {
+    const input = document.querySelector("input[placeholder='Player Name']");
+    if (!input) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
+
+  function maybeAutoDraft() {
+    if (!autoDraft || !isEspn || !latestEval || !latestEval.onTheClock || latestEval.draftComplete) return;
+    if (!espnOnTheClock()) return;
+    const targets = (latestEval.shortlist || []).map((p) => p.name);
+    if (targets.length === 0) return;
+
+    const now = Date.now();
+    if (autoAttempt.pick !== latestEval.currentPick) autoAttempt = { pick: latestEval.currentPick, count: 0, at: 0 };
+    if (autoAttempt.count >= 2 || now - autoAttempt.at < 3000) return;
+
+    // Top short-list player whose row is on screen; otherwise search for the top one and retry next tick
+    let name = null, button = null;
+    for (let i = 0; i < targets.length && !button; i++) {
+      button = findDraftButton(targets[i]);
+      if (button) name = targets[i];
+    }
+    if (!button) {
+      if (setPlayerSearch(targets[0])) setHudMsg(`Auto-draft: searching for ${targets[0]}...`, "#58a6ff");
+      return;
+    }
+
+    autoAttempt.count++;
+    autoAttempt.at = now;
+    console.log(`[Draft Co-Pilot] Auto-draft pick ${latestEval.currentPick}: ${name}`);
+    setHudMsg(`Auto-draft: drafting ${name} (pick ${latestEval.currentPick}).`, "#3fb950");
+    button.click();
+    setTimeout(() => setPlayerSearch(""), 1500);
+  }
+
   // 10. Session / URL Change Tracker
   function checkSessionUrlChange() {
     if (window.location.href !== currentSessionUrl) {
@@ -635,6 +732,7 @@
     checkSessionUrlChange();
     injectBadge();
     scanAndSyncAllPicks(false);
+    maybeAutoDraft();
   }, 1000);
 
   // The draft timer mutates the page every second: coalesce scans instead of running one per mutation
