@@ -638,6 +638,8 @@
 
   // 9. Master Multi-Strategy Scanner
   function scanAndSyncAllPicks(isManual) {
+    // A finished draft left open in another tab must not re-upload its picks after a server reset
+    if (!isManual && isEspn && /your draft is complete/i.test(document.body ? document.body.textContent : "")) return [];
     const toastPicks = scanNotificationToasts();
     const boardPicks = scanBoardAndHistory();
     const allFound = [].concat(toastPicks, boardPicks);
