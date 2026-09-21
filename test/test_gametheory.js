@@ -489,4 +489,20 @@ const fullG = GT.evaluateBoard(rawData.players, { currentPick: 30, slot: 8, team
 assert(fullG.shortlist.length > 0 && fullG.shortlist.every((c) => !c.pos.includes('G')), 'No goalies on the shortlist when both G starters are set');
 console.log('✓ Shortlist omits bench-only players');
 
+// Room calibration: survival follows how this room actually drafts
+assert(GT.pSurvive(60, 50, 10, -20) < GT.pSurvive(60, 50, 10, 0), 'A room that drafts early lowers survival');
+assert(GT.pSurvive(150, 50, 10, 0, 120) > 0.01, 'A player long overdue is not written off');
+assert(Math.abs(GT.pSurvive(60, 50, 10) - GT.pSurvive(60, 50, 10, 0, undefined)) < 1e-12);
+assert.strictEqual(GT.calibrateRoom([{ pickNumber: 1, name: 'Connor McDavid' }], rawData.players), null, 'Too few picks to calibrate');
+const calHistory = rawData.players.slice(20, 60).map((p, i) => ({ pickNumber: 10 + i, name: p.n, isMine: false, pos: p.p }));
+const cal = GT.calibrateRoom(calHistory, rawData.players);
+assert(cal && cal.all.mean < 0 && cal.all.sd >= 8, 'Players taken before ADP must give a negative mean');
+const calRes = GT.evaluateBoard(rawData.players, { currentPick: 61, slot: 8, teams: 8, stdDev: 7, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: utilLimits, pickHistory: calHistory });
+const rawRes = GT.evaluateBoard(rawData.players, { currentPick: 61, slot: 8, teams: 8, stdDev: 7, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: utilLimits });
+assert(calRes.calibration && rawRes.calibration === null);
+const later = rawData.players.find((p) => rowAdpOk(p) && p.adp.espn > 75 && p.adp.espn < 95);
+function rowAdpOk(p) { return p.adp && p.adp.espn; }
+assert(calRes.availableRows.find((r) => r.name === later.n).survivalProb < rawRes.availableRows.find((r) => r.name === later.n).survivalProb, 'An early-drafting room lowers survival of mid-ADP players');
+console.log('✓ Room calibration passes');
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

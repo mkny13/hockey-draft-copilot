@@ -139,7 +139,8 @@ function buildEvaluation() {
     drafted: draftState.drafted,
     mine: draftState.mine,
     rosterCounts: GameTheory.getRosterCounts(draftState.pickHistory, draftState.rosterLimits),
-    rosterLimits: draftState.rosterLimits
+    rosterLimits: draftState.rosterLimits,
+    pickHistory: draftState.pickHistory
   });
   const live = res.liveProtocol || {};
   return {
