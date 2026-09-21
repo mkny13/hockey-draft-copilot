@@ -467,4 +467,26 @@ const midRound = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 
 assert.strictEqual(midRound.pair, null, 'No pair plan when the next pick is not mine');
 console.log('✓ Back-to-back pair planning passes');
 
+// UTIL is worth FP over a forward, not VORP over a same-position replacement:
+// with D full and UTIL open, the top D must not outrank a forward on VORP alone
+const utilLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+const utilRows = [
+  { n: 'Full D', p: ['D'], vorp: 92, fp: 235, adp: 200, rank: 1 },
+  { n: 'Open F', p: ['F'], vorp: 63, fp: 300, adp: 200, rank: 2 },
+  { n: 'F Anchor', p: ['C', 'F'], vorp: 0, fp: 237, adp: 200, rank: 3 }
+];
+const utilRes = GT.evaluateBoard(utilRows, { currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 2, F: 2, D: 6, G: 0, total: 10 }, rosterLimits: utilLimits });
+const utilD = utilRes.availableRows.find((r) => r.name === 'Full D');
+const utilF = utilRes.availableRows.find((r) => r.name === 'Open F');
+assert(utilD.adjVorp < 5, `A D filling only UTIL is worth ~FP over a forward (0), got ${utilD.adjVorp}`);
+assert.strictEqual(utilF.adjVorp, 63, 'A forward with an open F slot keeps his VORP');
+const utilOpenD = GT.evaluateBoard(utilRows, { currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 2, F: 2, D: 5, G: 0, total: 9 }, rosterLimits: utilLimits });
+assert.strictEqual(utilOpenD.availableRows.find((r) => r.name === 'Full D').adjVorp, 92, 'A D with an open D slot keeps his VORP');
+console.log('✓ UTIL value is FP over a forward, not position VORP');
+
+// A position with every slot full (2 of 2 G) must not appear on the shortlist
+const fullG = GT.evaluateBoard(rawData.players, { currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 2, total: 2 }, rosterLimits: utilLimits });
+assert(fullG.shortlist.length > 0 && fullG.shortlist.every((c) => !c.pos.includes('G')), 'No goalies on the shortlist when both G starters are set');
+console.log('✓ Shortlist omits bench-only players');
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

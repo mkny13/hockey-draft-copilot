@@ -188,6 +188,45 @@
     return mult;
   }
 
+  /**
+   * True when a player has no starter slot left and would land in the open UTIL
+   * slot. VORP (measured against his own position's replacement) is not the
+   * right value there: UTIL competes with every skater, so he is worth his
+   * fantasy points above a replacement-level forward.
+   */
+  function fillsOnlyUtil(positions, counts, limits) {
+    if (!limits || !limits.FLEX || !positions || !positions.length) return false;
+    if (getFlexUsed(counts, limits) >= (limits.UTIL || 0)) return false;
+    var eligible = positions.slice();
+    if (eligible.indexOf('C') !== -1 && eligible.indexOf('F') === -1 && limits.F) eligible.push('F');
+    return eligible.every(function (p) {
+      return p !== 'G' && ((counts && counts[p]) || 0) >= (limits[p] || 4);
+    });
+  }
+
+  /** Forward replacement level in fantasy points (FP - VORP is constant per position). */
+  function getSkaterReplacement(rows) {
+    var repl = null;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var pos = r.pos || r.p || [];
+      var v = r.vorp !== undefined ? r.vorp : r.rawVorp;
+      if (!r.fp || v === undefined || (pos.indexOf('F') === -1 && pos.indexOf('C') === -1)) continue;
+      if (repl === null || r.fp - v > repl) repl = r.fp - v;
+    }
+    return repl;
+  }
+
+  /** Value of a player for my roster now: VORP, or FP over a forward when he would only fill UTIL. */
+  function valueForRoster(positions, rawVorp, fp, counts, limits, mustFill, skaterRepl) {
+    var base = rawVorp;
+    if (skaterRepl !== null && skaterRepl !== undefined && fp && fillsOnlyUtil(positions, counts, limits)) {
+      var utilValue = fp - skaterRepl;
+      base = rawVorp >= 0 ? Math.max(0, Math.min(rawVorp, utilValue)) : rawVorp;
+    }
+    return applyMultiplier(base, getPositionMultiplier(positions, counts, limits, mustFill));
+  }
+
   // A discount only ever lowers value: scaling a negative VORP toward zero would reward it
   function applyMultiplier(rawVorp, mult) {
     return rawVorp >= 0 ? rawVorp * mult : rawVorp;
@@ -268,7 +307,7 @@
    * defensemen makes a third worth less). Row survival is already measured to
    * that next turn. Returns the best pair plus the runner-up, or null.
    */
-  function planBackToBack(availableRows, rosterCounts, rosterLimits) {
+  function planBackToBack(availableRows, rosterCounts, rosterLimits, skaterRepl) {
     var mustFill = getMustFillGroups(rosterCounts, rosterLimits);
     var candidates = availableRows.slice().sort(function (a, b) {
       return b.urgencyScore - a.urgencyScore;
@@ -285,7 +324,7 @@
       return c;
     }
     function valueOf(p, counts) {
-      return applyMultiplier(p.rawVorp, getPositionMultiplier(p.pos || [], counts, rosterLimits, getMustFillGroups(counts, rosterLimits)));
+      return valueForRoster(p.pos || [], p.rawVorp, p.fp, counts, rosterLimits, getMustFillGroups(counts, rosterLimits), skaterRepl);
     }
     function expectedNext(taken, counts) {
       var left = pool.filter(function (p) { return taken.indexOf(p) === -1; })
@@ -371,6 +410,7 @@
     var availableRows = [];
 
     var mustFill = getMustFillGroups(rosterCounts, rosterLimits);
+    var skaterRepl = getSkaterReplacement(rows);
 
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
@@ -387,7 +427,7 @@
       var posArray = r.pos || r.p || [];
       var mult = getPositionMultiplier(posArray, rosterCounts, rosterLimits, mustFill);
       var rawVorp = r.vorp !== undefined ? r.vorp : (r.rawVorp || 0);
-      var adjVorp = applyMultiplier(rawVorp, mult);
+      var adjVorp = valueForRoster(posArray, rawVorp, r.fp, rosterCounts, rosterLimits, mustFill, skaterRepl);
 
       // Use dynamic cliff if available, else static dropoff
       var drop = (!isDrafted && dynamicCliffs[name] !== undefined)
@@ -463,6 +503,10 @@
     var shortlistCandidates = availableRows.filter(function (p) {
       return p.action !== "WAIT (ADP Safe)" || p.adjVorp > bestUrgentVorp;
     });
+    // Players with no open slot (a third goalie, a seventh D once UTIL is used)
+    // are bench-only: keep them off the list while anyone useful remains.
+    var usefulCandidates = shortlistCandidates.filter(function (p) { return !p.isDiminished; });
+    if (usefulCandidates.length) shortlistCandidates = usefulCandidates;
 
     // A strict total order on a precomputed key. (The earlier chain of thresholded
     // tie-breaks was not transitive, so near-ties could sort differently
@@ -487,7 +531,7 @@
 
     var pair = null;
     if (onTheClock && isMyTurn(currentPick + 1, slot, teams) && (!totalPicks || currentPick + 1 <= totalPicks)) {
-      pair = planBackToBack(availableRows, rosterCounts, rosterLimits);
+      pair = planBackToBack(availableRows, rosterCounts, rosterLimits, skaterRepl);
       if (pair) {
         shortlist = [pair.first, pair.second].concat(shortlistCandidates.filter(function (c) {
           return c !== pair.first && c !== pair.second;
