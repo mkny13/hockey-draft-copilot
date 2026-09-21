@@ -160,7 +160,7 @@ function buildEvaluation() {
       survivalProb: p.survivalProb,
       adjVorp: p.adjVorp
     })),
-    tradeoff: !res.draftComplete && res.topMatchup && res.topMatchup.cmp ? res.topMatchup.cmp.verdict : ''
+    tradeoff: res.pair ? live.subtext : !res.draftComplete && res.topMatchup && res.topMatchup.cmp ? res.topMatchup.cmp.verdict : ''
   };
 }
 

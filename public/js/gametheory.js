@@ -176,6 +176,23 @@
     return bestMultiplier > 0 ? bestMultiplier : 1.0;
   }
 
+  /** Diminishing-returns multiplier, further crushed for players who cannot fill a must-fill starter slot. */
+  function getPositionMultiplier(positions, counts, limits, mustFill) {
+    var mult = getDiminishingMultiplier(positions, counts, limits);
+    if (mustFill) {
+      // Only players who fill an open starter slot still matter
+      var fillsOpen = positions.some(function (g) { return mustFill.indexOf(g) !== -1; }) ||
+        (positions.indexOf('C') !== -1 && mustFill.indexOf('F') !== -1);
+      if (!fillsOpen) mult = Math.min(mult, 0.05);
+    }
+    return mult;
+  }
+
+  // A discount only ever lowers value: scaling a negative VORP toward zero would reward it
+  function applyMultiplier(rawVorp, mult) {
+    return rawVorp >= 0 ? rawVorp * mult : rawVorp;
+  }
+
   function classifyAction(isDrafted, isMine, survivalOdds, dropoff) {
     if (isMine) return "MY TEAM";
     if (isDrafted) return "DRAFTED";
@@ -243,6 +260,69 @@
   }
 
   /**
+   * Back-to-back picks (snake turn): nobody picks between my two selections, so
+   * they are one decision. Scores every pair among the most urgent candidates as
+   *   EV = V(first) + V(second | first) + E[best player still there at my next turn]
+   * where the last term is the survival-weighted best of the pool left after
+   * both picks, re-priced for the roster those two picks create (taking two
+   * defensemen makes a third worth less). Row survival is already measured to
+   * that next turn. Returns the best pair plus the runner-up, or null.
+   */
+  function planBackToBack(availableRows, rosterCounts, rosterLimits) {
+    var mustFill = getMustFillGroups(rosterCounts, rosterLimits);
+    var candidates = availableRows.slice().sort(function (a, b) {
+      return b.urgencyScore - a.urgencyScore;
+    }).slice(0, 16);
+    if (candidates.length < 2) return null;
+    var pool = availableRows.slice().sort(function (a, b) {
+      return b.rawVorp - a.rawVorp;
+    }).slice(0, 40);
+
+    function counted(counts, players) {
+      var c = {};
+      for (var k in counts) c[k] = counts[k];
+      players.forEach(function (p) { tallyPlayer(c, p.pos || [], rosterLimits); });
+      return c;
+    }
+    function valueOf(p, counts) {
+      return applyMultiplier(p.rawVorp, getPositionMultiplier(p.pos || [], counts, rosterLimits, getMustFillGroups(counts, rosterLimits)));
+    }
+    function expectedNext(taken, counts) {
+      var left = pool.filter(function (p) { return taken.indexOf(p) === -1; })
+        .map(function (p) { return { v: valueOf(p, counts), s: p.survivalProb }; })
+        .sort(function (a, b) { return b.v - a.v; }).slice(0, 12);
+      var expected = 0;
+      var mass = 1.0;
+      for (var i = 0; i < left.length; i++) {
+        expected += mass * left[i].s * left[i].v;
+        mass *= (1.0 - left[i].s);
+      }
+      return left.length ? expected + mass * left[left.length - 1].v : expected;
+    }
+
+    var plans = [];
+    for (var i = 0; i < candidates.length; i++) {
+      for (var j = i + 1; j < candidates.length; j++) {
+        var a = candidates[i];
+        var b = candidates[j];
+        var after = counted(rosterCounts, [a, b]);
+        var aFirst = a.adjVorp + valueOf(b, counted(rosterCounts, [a]));
+        var bFirst = b.adjVorp + valueOf(a, counted(rosterCounts, [b]));
+        var bothNow = Math.max(aFirst, bFirst);
+        plans.push({
+          first: aFirst >= bFirst ? a : b,
+          second: aFirst >= bFirst ? b : a,
+          ev: bothNow + expectedNext([a, b], after)
+        });
+      }
+    }
+    plans.sort(function (x, y) { return y.ev - x.ev; });
+    var best = plans[0];
+    best.runnerUp = plans[1] || null;
+    return best;
+  }
+
+  /**
    * Step-by-Step Decision Protocol on the Clock
    */
   function evaluateBoard(rows, options) {
@@ -305,16 +385,9 @@
 
       var surv = isDrafted ? 0 : pSurvive(targetTurn, adpNum, stdDev);
       var posArray = r.pos || r.p || [];
-      var mult = getDiminishingMultiplier(posArray, rosterCounts, rosterLimits);
-      if (mustFill) {
-        // Only players who fill an open starter slot still matter
-        var fillsOpen = posArray.some(function (g) { return mustFill.indexOf(g) !== -1; }) ||
-          (posArray.indexOf('C') !== -1 && mustFill.indexOf('F') !== -1);
-        if (!fillsOpen) mult = Math.min(mult, 0.05);
-      }
+      var mult = getPositionMultiplier(posArray, rosterCounts, rosterLimits, mustFill);
       var rawVorp = r.vorp !== undefined ? r.vorp : (r.rawVorp || 0);
-      // A discount only ever lowers value: scaling a negative VORP toward zero would reward it
-      var adjVorp = rawVorp >= 0 ? rawVorp * mult : rawVorp;
+      var adjVorp = applyMultiplier(rawVorp, mult);
 
       // Use dynamic cliff if available, else static dropoff
       var drop = (!isDrafted && dynamicCliffs[name] !== undefined)
@@ -412,6 +485,16 @@
 
     var shortlist = shortlistCandidates.slice(0, 8);
 
+    var pair = null;
+    if (onTheClock && isMyTurn(currentPick + 1, slot, teams) && (!totalPicks || currentPick + 1 <= totalPicks)) {
+      pair = planBackToBack(availableRows, rosterCounts, rosterLimits);
+      if (pair) {
+        shortlist = [pair.first, pair.second].concat(shortlistCandidates.filter(function (c) {
+          return c !== pair.first && c !== pair.second;
+        })).slice(0, 8);
+      }
+    }
+
     // Live directions
     var liveProtocol = {
       step: 1,
@@ -422,11 +505,20 @@
       onTheClock: onTheClock,
       currentPick: currentPick,
       targetTurn: targetTurn,
-      picksUntilTurn: picksUntilTurn
+      picksUntilTurn: picksUntilTurn,
+      pair: pair
     };
 
     if (onTheClock) {
-      if (shortlist.length > 0 && shortlist[0].gtTradeoff && shortlist[0].gtTradeoff.netGain >= 2.0) {
+      if (pair) {
+        liveProtocol.alertType = "turn";
+        liveProtocol.step = 3;
+        liveProtocol.headline = "🎯 BACK-TO-BACK PICKS (#" + currentPick + " + #" + (currentPick + 1) + "): " +
+          pair.first.name + " (" + pair.first.posLabel + ") + " + pair.second.name + " (" + pair.second.posLabel + ")";
+        liveProtocol.subtext = "Nobody picks between your two turns, so plan them as one. Best pair EV " + pair.ev.toFixed(1) +
+          (pair.runnerUp ? " vs " + pair.runnerUp.ev.toFixed(1) + " for " + pair.runnerUp.first.name + " + " + pair.runnerUp.second.name : "") +
+          ". " + (targetTurn - currentPick - 2) + " picks pass before your next turn (#" + targetTurn + ").";
+      } else if (shortlist.length > 0 && shortlist[0].gtTradeoff && shortlist[0].gtTradeoff.netGain >= 2.0) {
         liveProtocol.alertType = "turn";
         liveProtocol.step = 3;
         liveProtocol.headline = "🎯 GAME THEORY PICK: Draft " + shortlist[0].name + " (" + shortlist[0].posLabel + ")";
@@ -488,7 +580,8 @@
       onTheClock: onTheClock,
       targetTurn: targetTurn,
       currentPick: currentPick,
-      picksUntilTurn: picksUntilTurn
+      picksUntilTurn: picksUntilTurn,
+      pair: pair
     };
   }
 
@@ -1274,6 +1367,19 @@
     };
   }
 
+  /** Adds one player to a roster-count object (mutates it); see getRosterCounts for the C -> F rule. */
+  function tallyPlayer(counts, positions, limits) {
+    counts.total = (counts.total || 0) + 1;
+    if (positions.indexOf('C') !== -1 && (positions.length === 1 || positions.indexOf('F') !== -1)) {
+      if (counts.C < (limits.C || 3)) counts.C++;
+      else counts.F++;
+    } else {
+      positions.forEach(function (posKey) {
+        if (counts[posKey] !== undefined) counts[posKey]++;
+      });
+    }
+  }
+
   /**
    * Tallies my drafted players against roster slots. Pure Centers spill into
    * F once C slots are full; dual C/F players fill C first, then F.
@@ -1282,17 +1388,7 @@
     var counts = { C: 0, F: 0, D: 0, G: 0, total: 0 };
     limits = limits || { C: 3, F: 5, D: 4, G: 2 };
     (pickHistory || []).forEach(function (item) {
-      if (!item.isMine) return;
-      counts.total++;
-      var positions = item.pos || [];
-      if (positions.indexOf('C') !== -1 && (positions.length === 1 || positions.indexOf('F') !== -1)) {
-        if (counts.C < (limits.C || 3)) counts.C++;
-        else counts.F++;
-      } else {
-        positions.forEach(function (posKey) {
-          if (counts[posKey] !== undefined) counts[posKey]++;
-        });
-      }
+      if (item.isMine) tallyPlayer(counts, item.pos || [], limits);
     });
     return counts;
   }
@@ -1313,6 +1409,7 @@
     computeTargetTradeoffs: computeTargetTradeoffs,
     getTopMatchup: getTopMatchup,
     evaluateBoard: evaluateBoard,
+    planBackToBack: planBackToBack,
     comparePlayersGameTheory: comparePlayersGameTheory,
     findNextAlt: findNextAlt,
     gradeDraft: gradeDraft,

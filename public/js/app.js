@@ -417,6 +417,18 @@
         draftPlayer(p.bestPick, true);
       };
       quickAction.appendChild(btn);
+      if (p.pair) {
+        var btn2 = document.createElement("button");
+        btn2.className = "btn-card-draft";
+        btn2.style.fontSize = "13px";
+        btn2.style.padding = "6px 14px";
+        btn2.style.marginLeft = "8px";
+        btn2.textContent = "Draft " + p.pair.second.name + " (My Team)";
+        btn2.onclick = function () {
+          draftPlayer(p.pair.second, true);
+        };
+        quickAction.appendChild(btn2);
+      }
     }
   }
 

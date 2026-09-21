@@ -447,4 +447,24 @@ assert.deepStrictEqual(rc, { C: 1, F: 1, D: 1, G: 0, total: 3 }, 'Roster counts 
 assert.deepStrictEqual(GT.getRosterCounts([], rcLimits), { C: 0, F: 0, D: 0, G: 0, total: 0 });
 console.log('✓ getRosterCounts passes');
 
+// Back-to-back picks (slot 8 owns #8 and #9): plan both together, once
+const b2bLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+const b2bDrafted = {};
+rawData.players.slice(0, 7).forEach((p) => { b2bDrafted[p.n] = true; });
+const b2bOpts = { slot: 8, teams: 8, drafted: b2bDrafted, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: b2bLimits };
+const b2b = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 8 }, b2bOpts));
+assert(b2b.pair, 'On the clock at the first of two consecutive picks must produce a pair plan');
+assert.notStrictEqual(b2b.pair.first.name, b2b.pair.second.name);
+assert.deepStrictEqual(b2b.shortlist.slice(0, 2).map((c) => c.name), [b2b.pair.first.name, b2b.pair.second.name], 'Shortlist must lead with the pair');
+assert.strictEqual(b2b.targetTurn, 24, 'Survival horizon is the next non-adjacent turn');
+assert(b2b.liveProtocol.headline.includes('BACK-TO-BACK') && b2b.liveProtocol.headline.includes(b2b.pair.second.name));
+assert(b2b.pair.ev >= b2b.pair.runnerUp.ev, 'Best pair must not lose to the runner-up');
+const b2bSecond = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 9 }, b2bOpts));
+assert.strictEqual(b2bSecond.pair, null, 'The second of the two picks is an ordinary single pick');
+const nextPair = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 24 }, b2bOpts));
+assert(nextPair.pair, 'Slot 8 gets a pair at every round turn (#24 + #25)');
+const midRound = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 12, slot: 5 }, b2bOpts));
+assert.strictEqual(midRound.pair, null, 'No pair plan when the next pick is not mine');
+console.log('✓ Back-to-back pair planning passes');
+
 console.log('ALL GAMETHEORY TESTS PASSED!');
