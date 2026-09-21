@@ -504,8 +504,8 @@
       return p.action !== "WAIT (ADP Safe)" || p.adjVorp > bestUrgentVorp;
     });
     // Players with no open slot (a third goalie, a seventh D once UTIL is used)
-    // are bench-only: keep them off the list while anyone useful remains.
-    var usefulCandidates = shortlistCandidates.filter(function (p) { return !p.isDiminished; });
+    // are bench-only, and a D whose UTIL value is nil adds nothing: keep both off the list while anyone useful remains.
+    var usefulCandidates = shortlistCandidates.filter(function (p) { return !p.isDiminished && p.adjVorp > 0; });
     if (usefulCandidates.length) shortlistCandidates = usefulCandidates;
 
     // A strict total order on a precomputed key. (The earlier chain of thresholded
