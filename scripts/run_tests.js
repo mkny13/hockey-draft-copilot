@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const TEST_FILES = [
@@ -15,10 +16,134 @@ const TEST_FILES = [
   'test_mcp.js',
   'test_live_data_guard.js',
   'test_dependencies.js',
+  'test_runner.js',
 ];
 
 const DEFAULT_TIMEOUT_MS = 120000;
 const DEFAULT_SLOW_MS = 10000;
+
+const BUDGET_FILE = path.resolve(__dirname, '..', 'test', 'timing_budget.json');
+const LEAK_SENTINEL = '__COPILOT_RUNNER_LEAKS__';
+const TMP_PREFIXES = ['copilot-', 'hockey-'];
+// Resource types that are stdio plumbing, not leaks.
+const IGNORED_RESOURCES = ['TTYWrap', 'PipeWrap', 'FSReqCallback'];
+
+// Test files allowed to exit with live handles. Each entry needs a reason; leaks are
+// printed as warnings. Keys are test file basenames, values are { reason, types? }.
+const HANDLE_LEAK_ALLOWLIST = {
+  'test_server.js': {
+    reason: 'exits with TCPSocketWrap client sockets still open after the spawned-server tests (keep-alive connections); tracked by the leak audit under #172',
+  },
+};
+
+// Preload for each test file: on exit, report live handles (e.g. a setInterval left
+// running before process.exit(0)) on stderr with a sentinel prefix.
+function leakPreloadSource() {
+  return [
+    `process.on('exit', function () {`,
+    `  try {`,
+    `    var ignored = ${JSON.stringify(IGNORED_RESOURCES.concat(['TTYWrap']))};`,
+    `    var res = process.getActiveResourcesInfo().filter(function (r) { return ignored.indexOf(r) === -1; });`,
+    `    if (res.length) process._rawDebug(${JSON.stringify(LEAK_SENTINEL)} + ' ' + JSON.stringify(res));`,
+    `  } catch (_) {}`,
+    `});`,
+    ``,
+  ].join('\n');
+}
+
+// Returns the leaked resource types reported in a test file's stderr (or []).
+function parseLeakSentinel(stderrText) {
+  const leaks = [];
+  for (const line of String(stderrText || '').split('\n')) {
+    const idx = line.indexOf(LEAK_SENTINEL + ' ');
+    if (idx === -1) continue;
+    try {
+      const parsed = JSON.parse(line.slice(idx + LEAK_SENTINEL.length + 1));
+      if (Array.isArray(parsed)) leaks.push(...parsed.map(String));
+    } catch (_) {}
+  }
+  return leaks;
+}
+
+function stripLeakSentinel(text) {
+  return text.split('\n').filter((l) => !l.includes(LEAK_SENTINEL + ' ')).join('\n');
+}
+
+function gitStatusSnapshot(repoRoot) {
+  try {
+    const out = execFileSync('git', ['status', '--porcelain'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split('\n').filter(Boolean);
+  } catch (_) {
+    return [];
+  }
+}
+
+function tmpSnapshot() {
+  try {
+    return fs.readdirSync(os.tmpdir())
+      .filter((n) => TMP_PREFIXES.some((p) => n.startsWith(p)))
+      .map((n) => path.join(os.tmpdir(), n));
+  } catch (_) {
+    return [];
+  }
+}
+
+function snapshotState(repoRoot) {
+  return { git: gitStatusSnapshot(repoRoot), tmp: tmpSnapshot() };
+}
+
+// Entries present in `after` but not in `before`.
+function diffSnapshots(before, after) {
+  const g = new Set(before.git);
+  const t = new Set(before.tmp);
+  return {
+    git: after.git.filter((x) => !g.has(x)),
+    tmp: after.tmp.filter((x) => !t.has(x)),
+  };
+}
+
+function loadBudget(file = BUDGET_FILE) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+// Returns null when fine, else { outcome, message }.
+function evaluateBudget(file, elapsedMs, budget, off) {
+  if (off) return null;
+  const limit = budget && budget[file];
+  if (typeof limit !== 'number' || !(limit > 0)) {
+    return { outcome: 'over-budget', message: `${file} has no entry in test/timing_budget.json; add a ceiling in ms (max(3x median of 3 runs, 5000))` };
+  }
+  if (elapsedMs > limit) {
+    return { outcome: 'over-budget', message: `${file} took ${elapsedMs}ms, over its ${limit}ms budget in test/timing_budget.json` };
+  }
+  return null;
+}
+
+// Combines the raw outcome with the guard results into the final status.
+function classifyOutcome({ file, rawOutcome, elapsedMs, leaks, diff, budget, budgetOff, allowlist }) {
+  if (rawOutcome !== 'pass') return { outcome: rawOutcome, notes: [] };
+  const notes = [];
+  const allow = (allowlist || {})[file];
+  if (leaks && leaks.length) {
+    if (allow && allow.reason) {
+      notes.push(`WARNING: ${file} leaks [${leaks.join(', ')}] (allowlisted: ${allow.reason})`);
+    } else {
+      notes.push(`${file} exited with live handles: ${leaks.join(', ')}`);
+      return { outcome: 'leak', notes };
+    }
+  }
+  const dirty = diff ? diff.git.concat(diff.tmp) : [];
+  if (dirty.length) {
+    notes.push(`${file} left new files behind: ${dirty.join(', ')}`);
+    return { outcome: 'dirty', notes };
+  }
+  const over = evaluateBudget(file, elapsedMs, budget, budgetOff);
+  if (over) {
+    notes.push(over.message);
+    return { outcome: over.outcome, notes };
+  }
+  return { outcome: 'pass', notes };
+}
 
 function resolveTestFile(file, repoRoot) {
   if (path.isAbsolute(file) && fs.existsSync(file)) {
@@ -39,7 +164,7 @@ function resolveTestFile(file, repoRoot) {
   return path.resolve(repoRoot, 'test', file);
 }
 
-function runTestFile(file, repoRoot, timeoutMs, slowMs) {
+function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
   return new Promise((resolve) => {
     const filePath = resolveTestFile(file, repoRoot);
     const fileLabel = path.basename(file);
@@ -49,7 +174,11 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs) {
     let forceKillTimer = null;
     let settled = false;
 
-    const child = spawn(process.execPath, [filePath], {
+    const before = snapshotState(repoRoot);
+    let stderrText = '';
+    const spawnArgs = opts.preloadPath ? ['--require', opts.preloadPath, filePath] : [filePath];
+
+    const child = spawn(process.execPath, spawnArgs, {
       cwd: repoRoot,
       env: process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -60,7 +189,9 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs) {
     });
 
     child.stderr.on('data', (chunk) => {
-      process.stderr.write(chunk);
+      stderrText += chunk.toString();
+      const visible = stripLeakSentinel(chunk.toString());
+      if (visible) process.stderr.write(visible);
     });
 
     timer = setTimeout(() => {
@@ -114,6 +245,21 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs) {
         outcome = 'fail';
       }
 
+      const classified = classifyOutcome({
+        file: fileLabel,
+        rawOutcome: outcome,
+        elapsedMs,
+        leaks: parseLeakSentinel(stderrText),
+        diff: diffSnapshots(before, snapshotState(repoRoot)),
+        budget: opts.budget,
+        budgetOff: opts.budgetOff,
+        allowlist: opts.allowlist || HANDLE_LEAK_ALLOWLIST,
+      });
+      outcome = classified.outcome;
+      for (const note of classified.notes) {
+        console.error(`${note.startsWith('WARNING') ? '' : 'GUARD: '}${note}`);
+      }
+
       resolve({
         file: fileLabel,
         outcome,
@@ -139,7 +285,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs) {
   });
 }
 
-async function runTests(files) {
+async function runTests(files, options = {}) {
   const repoRoot = path.resolve(__dirname, '..');
   const timeoutMs = (process.env.TEST_TIMEOUT_MS && parseInt(process.env.TEST_TIMEOUT_MS, 10) > 0)
     ? parseInt(process.env.TEST_TIMEOUT_MS, 10)
@@ -152,9 +298,24 @@ async function runTests(files) {
   const totalStartTime = Date.now();
   const results = [];
 
-  for (const file of targetFiles) {
-    const res = await runTestFile(file, repoRoot, timeoutMs, slowMs);
-    results.push(res);
+  const budgetOff = options.budgetOff !== undefined ? options.budgetOff : process.env.TEST_BUDGET === 'off';
+  const budget = options.budget || (budgetOff ? {} : loadBudget());
+  const preloadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-preload-'));
+  const preloadPath = path.join(preloadDir, 'leak_preload.js');
+  fs.writeFileSync(preloadPath, leakPreloadSource());
+
+  try {
+    for (const file of targetFiles) {
+      const res = await runTestFile(file, repoRoot, timeoutMs, slowMs, {
+        preloadPath,
+        budget,
+        budgetOff,
+        allowlist: options.allowlist,
+      });
+      results.push(res);
+    }
+  } finally {
+    fs.rmSync(preloadDir, { recursive: true, force: true });
   }
 
   const totalElapsedMs = Date.now() - totalStartTime;
@@ -162,7 +323,7 @@ async function runTests(files) {
   console.log('\n--- Test Summary ---');
   for (const res of results) {
     const slowMarker = res.isSlow ? '  SLOW' : '';
-    console.log(`${res.outcome.padEnd(8)} ${res.file.padEnd(22)} ${String(res.elapsedMs).padStart(6)}ms${slowMarker}`);
+    console.log(`${res.outcome.padEnd(12)} ${res.file.padEnd(22)} ${String(res.elapsedMs).padStart(6)}ms${slowMarker}`);
   }
   console.log(`Total: ${totalElapsedMs}ms`);
 
@@ -172,7 +333,7 @@ async function runTests(files) {
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  const filesToRun = args.length > 0 ? args.map((a) => path.basename(a)) : TEST_FILES;
+  const filesToRun = args.length > 0 ? args : TEST_FILES;
   runTests(filesToRun)
     .then(({ allPassed }) => {
       process.exitCode = allPassed ? 0 : 1;
@@ -187,4 +348,13 @@ module.exports = {
   TEST_FILES,
   runTests,
   runTestFile,
+  HANDLE_LEAK_ALLOWLIST,
+  LEAK_SENTINEL,
+  leakPreloadSource,
+  parseLeakSentinel,
+  snapshotState,
+  diffSnapshots,
+  evaluateBudget,
+  classifyOutcome,
+  loadBudget,
 };

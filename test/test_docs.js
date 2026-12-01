@@ -393,7 +393,8 @@ const seamSources = {
   __copilotScanInterval: 'yahoo-sync/content.js',
   __fetchMode: 'test/test_sync.js',
   TEST_TIMEOUT_MS: 'scripts/run_tests.js',
-  TEST_SLOW_MS: 'scripts/run_tests.js'
+  TEST_SLOW_MS: 'scripts/run_tests.js',
+  TEST_BUDGET: 'scripts/run_tests.js'
 };
 const seamsSection = (agentsMd.split('\n## Test seams\n')[1] || '').split('\n## ')[0];
 for (const [seam, file] of Object.entries(seamSources)) {
