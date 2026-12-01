@@ -39,7 +39,7 @@ npm run test:quick   # engine + data only
 - `window.__COPILOT_SCAN_MS` and `window.__copilotScanInterval` (`yahoo-sync/content.js`): let jsdom set the scan cadence and clear the scan loop so the harness can exit.
 - `__fetchMode` (the jsdom `fetch` stub in `test/test_sync.js`): `'fail'` (or a function returning it) drives failure-path tests.
 - `TEST_TIMEOUT_MS` / `TEST_SLOW_MS` (`scripts/run_tests.js`): per-file kill limit and slow-test warning threshold.
-- `TEST_BUDGET` (`scripts/run_tests.js`): `TEST_BUDGET=off` disables the per-file timing ceilings in `test/timing_budget.json` (local debugging only). The runner also fails a file as `leak` (live handles at exit, unless in `HANDLE_LEAK_ALLOWLIST` with a reason), `dirty` (new `git status` entries or `copilot-*` / `hockey-*` temp entries), or `over-budget`.
+- `TEST_BUDGET` (`scripts/run_tests.js`): `TEST_BUDGET=off` disables the per-file timing ceilings in `test/timing_budget.json` (local debugging only). The runner also fails a file as `leak` (live handles at exit, unless in `HANDLE_LEAK_ALLOWLIST` with a reason), `dirty` (new `git status` entries, or anything left in the file's private per-file `TMPDIR`), or `over-budget`.
 - Convention: any new timer or network call in browser-side code gets a `window.__copilot*` handle so the jsdom harnesses can control it.
 
 ## Finishing a run
