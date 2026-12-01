@@ -69,4 +69,4 @@ function createFetcher(opts = {}) {
   return { fetchText, fetchJson, cachePath };
 }
 
-module.exports = { createFetcher };
+module.exports = { createFetcher, UA, TIMEOUT_MS };

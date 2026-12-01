@@ -1,0 +1,98 @@
+[
+  {
+    "file": "mp_skaters.csv",
+    "sourceUrl": "https://moneypuck.com/moneypuck/playerData/seasonSummary/2025/regular/skaters.csv",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, 25 rows"
+  },
+  {
+    "file": "mp_goalies.csv",
+    "sourceUrl": "https://moneypuck.com/moneypuck/playerData/seasonSummary/2025/regular/goalies.csv",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, 15 rows"
+  },
+  {
+    "file": "mp_teams.csv",
+    "sourceUrl": "https://moneypuck.com/moneypuck/playerData/seasonSummary/2025/regular/teams.csv",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, 20 rows"
+  },
+  {
+    "file": "mp_gbg_skater.csv",
+    "sourceUrl": "https://moneypuck.com/moneypuck/playerData/careers/gameByGame/regular/skaters/8478402.csv",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, 20 rows"
+  },
+  {
+    "file": "mp_gbg_goalie.csv",
+    "sourceUrl": "https://moneypuck.com/moneypuck/playerData/careers/gameByGame/regular/goalies/8478048.csv",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, 25 rows"
+  },
+  {
+    "file": "nhl_skater_summary.json",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/summary?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, data:5 items"
+  },
+  {
+    "file": "nhl_skater_realtime.json",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/realtime?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, data:5 items"
+  },
+  {
+    "file": "nhl_skater_timeonice.json",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/timeonice?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, data:5 items"
+  },
+  {
+    "file": "nhl_goalie_summary.json",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/goalie/summary?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, data:3 items"
+  },
+  {
+    "file": "nhl_team_summary.json",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/team/summary?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, data:4 items"
+  },
+  {
+    "file": "nhl_gamelog_skater.json",
+    "sourceUrl": "https://api-web.nhle.com/v1/player/8478402/game-log/20252026/2",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, gameLog:4 items"
+  },
+  {
+    "file": "nhl_gamelog_goalie.json",
+    "sourceUrl": "https://api-web.nhle.com/v1/player/8478048/game-log/20252026/2",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, gameLog:3 items"
+  },
+  {
+    "file": "nhl_standings.json",
+    "sourceUrl": "https://api-web.nhle.com/v1/standings/2026-04-01",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, standings:4 items"
+  },
+  {
+    "file": "nhl_standings_season.json",
+    "sourceUrl": "https://api-web.nhle.com/v1/standings-season",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, seasons:2 items"
+  },
+  {
+    "file": "nhl_schedule_date.json",
+    "sourceUrl": "https://api-web.nhle.com/v1/schedule/2026-03-10",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, gameWeek:1 items"
+  },
+  {
+    "file": "nhl_club_schedule.json",
+    "sourceUrl": "https://api-web.nhle.com/v1/club-schedule-season/EDM/20252026",
+    "recordedAt": "unknown-hand-trimmed",
+    "trim": "hand-trimmed, games:3 items"
+  }
+]
