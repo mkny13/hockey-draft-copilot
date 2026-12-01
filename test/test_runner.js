@@ -76,14 +76,15 @@ function mkTmp(prefix) {
       return fn().finally(() => { console.log = o; console.error = e; });
     };
     const budgetAll = { 'fix_leak.js': 5000, 'fix_dirty.js': 5000, 'fix_slow.js': 100, 'fix_ok.js': 5000 };
+    const before = new Set(fs.readdirSync(os.tmpdir()));
     const { results } = await quiet(() => runTests([leakFile, dirtyFile, slowFile, okFile], { budget: budgetAll, budgetOff: false, allowlist: {} }));
     const status = Object.fromEntries(results.map((r) => [r.file, r.outcome]));
     const concurrentDir = mkTmp('copilot-fixture-');
     const dirtyDir = fs.readFileSync(dirtyDirFile, 'utf8');
-    // clean up the copilot- dir the dirty fixture left
-    for (const n of fs.readdirSync(os.tmpdir())) {
-      if (n.startsWith('copilot-fixture-')) fs.rmSync(path.join(os.tmpdir(), n), { recursive: true, force: true });
-    }
+    assert.strictEqual(path.dirname(dirtyDir), os.tmpdir());
+    assert(path.basename(dirtyDir).startsWith('copilot-fixture-'));
+    assert(!before.has(path.basename(dirtyDir)), 'dirty fixture directory must be new');
+    fs.rmSync(dirtyDir, { recursive: true, force: true });
     assert(fs.existsSync(preExistingDir), 'cleanup must preserve pre-existing fixture directories');
     assert(fs.existsSync(concurrentDir), 'cleanup must preserve directories created by another process during the run');
     assert(!fs.existsSync(dirtyDir), 'cleanup must remove the dirty fixture directory');
