@@ -150,6 +150,7 @@ const names = (w) => w.__posts.map((p) => p.name);
   // must never record its top player as a pick, however many scans run; once a toast appears only it posts.
   {
     const w = runExtension(`<div id="app"><div class="wrap"><div class="list"><div class="row">Juraj Slafkovsky / MTL, F</div><div class="row">Connor McDavid / EDM, C</div></div></div></div>`);
+    await waitFor(() => w.__copilotScanCount >= 3, 'scans must have run before asserting nothing was recorded'); // fixed sleeps were shorter than jsdom's first scan (false green)
     await settle(6);
     assert.deepStrictEqual(names(w), [], 'The top available player is never recorded as a pick');
     const t = w.document.createElement('div');
@@ -165,6 +166,7 @@ const names = (w) => w.__posts.map((p) => p.name);
   // 2. A toast-shaped element inside the player pool is ignored
   {
     const w = runExtension(`<div class="playerPool"><div>Juraj Slafkovsky / MTL, F</div><div>R1, P9</div></div>`);
+    await waitFor(() => w.__copilotScanCount >= 3, 'scans must have run before asserting nothing was recorded'); // fixed sleeps were shorter than jsdom's first scan (false green)
     await settle(3);
     assert.deepStrictEqual(names(w), [], 'Anything inside the Available Players table is ignored');
     w.close();
@@ -174,6 +176,7 @@ const names = (w) => w.__posts.map((p) => p.name);
   // 3. Marker before the name is not a pick
   {
     const w = runExtension(`<div class="toast"><div>R1, P4 - Team X</div><div>Nikita Kucherov / TBL, F</div></div>`);
+    await waitFor(() => w.__copilotScanCount >= 3, 'scans must have run before asserting nothing was recorded'); // fixed sleeps were shorter than jsdom's first scan (false green)
     await settle(3);
     assert.deepStrictEqual(names(w), [], 'The picked player must precede the round/pick marker');
     w.close();
