@@ -26,6 +26,13 @@ async function waitFor(predicate, { timeout = 4000, interval = 10, message } = {
 const settle = (cycles = 3, intervalMs = SCAN_INTERVAL_MS) =>
   new Promise((r) => setTimeout(r, cycles * intervalMs));
 
+function settleScans(w, n = 3) {
+  const start = w.__copilotScanCount || 0;
+  return waitFor(() => (w.__copilotScanCount || 0) >= start + n, {
+    message: `scanner did not complete ${n} more sweep(s) (started at ${start})`
+  });
+}
+
 // The wrapper holds BOTH the Available Players list and the pick toast: the layout that used to
 // record the top available player (Slafkovsky) as the last pick.
 const WRAPPER_WITH_LIST = `
@@ -151,13 +158,13 @@ const names = (w) => w.__posts.map((p) => p.name);
   {
     const w = runExtension(`<div id="app"><div class="wrap"><div class="list"><div class="row">Juraj Slafkovsky / MTL, F</div><div class="row">Connor McDavid / EDM, C</div></div></div></div>`);
     await waitFor(() => w.__copilotScanCount >= 3, 'scans must have run before asserting nothing was recorded'); // fixed sleeps were shorter than jsdom's first scan (false green)
-    await settle(6);
+    await settleScans(w, 6);
     assert.deepStrictEqual(names(w), [], 'The top available player is never recorded as a pick');
     const t = w.document.createElement('div');
     t.innerHTML = '<div>Nathan MacKinnon / COL, F</div><div>R1, P3 - Some Team</div>';
     w.document.querySelector('.wrap').appendChild(t);
     await waitFor(() => w.__posts.length >= 1);
-    await settle(6);
+    await settleScans(w, 6);
     assert.deepStrictEqual(names(w), ['Nathan MacKinnon'], 'Only the toast player posts, exactly once');
     w.close();
     console.log('✓ Extension: wrapper with available list never records the top available player');
@@ -167,7 +174,7 @@ const names = (w) => w.__posts.map((p) => p.name);
   {
     const w = runExtension(`<div class="playerPool"><div>Juraj Slafkovsky / MTL, F</div><div>R1, P9</div></div>`);
     await waitFor(() => w.__copilotScanCount >= 3, 'scans must have run before asserting nothing was recorded'); // fixed sleeps were shorter than jsdom's first scan (false green)
-    await settle(3);
+    await settleScans(w, 3);
     assert.deepStrictEqual(names(w), [], 'Anything inside the Available Players table is ignored');
     w.close();
     console.log('✓ Extension: player-pool elements ignored');
@@ -177,7 +184,7 @@ const names = (w) => w.__posts.map((p) => p.name);
   {
     const w = runExtension(`<div class="toast"><div>R1, P4 - Team X</div><div>Nikita Kucherov / TBL, F</div></div>`);
     await waitFor(() => w.__copilotScanCount >= 3, 'scans must have run before asserting nothing was recorded'); // fixed sleeps were shorter than jsdom's first scan (false green)
-    await settle(3);
+    await settleScans(w, 3);
     assert.deepStrictEqual(names(w), [], 'The picked player must precede the round/pick marker');
     w.close();
     console.log('✓ Extension: name-after-marker layout ignored');
@@ -276,7 +283,7 @@ const names = (w) => w.__posts.map((p) => p.name);
     assert.strictEqual(d.getElementById('hud-shortlist').children.length, 0, 'No recommended players once the roster is full');
     assert.strictEqual(d.getElementById('hud-tradeoff').textContent, 'No trade-off flagged.', 'No trade-off advice after the roster fills');
     assert.strictEqual(d.getElementById('hud-count').textContent, '1 synced', 'The final pick is counted');
-    await settle(4); // 4 scan cycles: a trailing scan would misfire here
+    await settleScans(w, 4);
     assert.deepStrictEqual(names(w), ['Andrei Vasilevskiy'], 'No spurious pick POSTs after the final pick');
     w.close();
     console.log('✓ Extension: final pick with no trailing scan records once and the HUD stops recommending');
@@ -395,7 +402,7 @@ const names = (w) => w.__posts.map((p) => p.name);
 
     // Mode flips to 'ok'
     w.__fetchMode = 'ok';
-    await settle(4);
+    await settleScans(w, 4);
 
     // No duplicate POST is sent
     assert.strictEqual(w.__posts.length, countBefore, 'No second POST made for pick server already recorded');
@@ -757,20 +764,23 @@ const names = (w) => w.__posts.map((p) => p.name);
     toast.innerHTML = '<div>Cale Makar / COL, D</div><div>R1, P3 - Team Denver</div>';
     wrap.appendChild(toast);
 
-    // Wait for the debounced scan to trigger after 300ms
-    await waitFor(() => (w.__copilotScanCount || 0) > initialScans);
-    // Settle across multiple 25ms interval cycles to ensure no trailing ticks fire
-    await settle(4, 25);
+    // Wait for the debounced scan to trigger after 300ms, and take the sweep count the moment it
+    // is first observed: per-mutation scanning (no debounce) would already show ~10+ sweeps here.
+    await waitFor(() => (w.__copilotScanCount || 0) > initialScans, 'debounced scan sweep must run after the burst');
+    const burstSweeps = (w.__copilotScanCount || 0) - initialScans;
+    // Then wait for further heartbeat sweeps to actually run (counter-driven, not a wall-clock
+    // sleep) so the no-duplicate-POST assertion below is tested against real later scans.
+    await settleScans(w, 3);
 
     assert.strictEqual(
-      (w.__copilotScanCount || 0) - initialScans,
+      burstSweeps,
       1,
       'A burst of 10+ DOM mutations inside the 300ms window triggers exactly one scan sweep'
     );
     assert.strictEqual(
       w.__posts.length - initialPosts,
       1,
-      'Exactly one pick POST is recorded from the burst'
+      'Exactly one pick POST is recorded from the burst (later heartbeat sweeps do not repost)'
     );
     assert.strictEqual(w.__posts[w.__posts.length - 1].name, 'Cale Makar');
     w.close();
@@ -918,6 +928,8 @@ const names = (w) => w.__posts.map((p) => p.name);
     // 13a: tabs.query -> [] produces 0 fetch calls and 0 tabs.sendMessage calls
     let activeTabs = [];
     const harness = createBackgroundHarness({ queryTabs: () => activeTabs });
+    // Background health check runs in a vm sandbox with its own timers/fetch; it is not driven
+    // by __copilotScanCount, so a short wall-clock sleep (not settleScans) is appropriate here.
     await settle(1, 20);
 
     const noTabStatus = await harness.sandbox.checkHealth();
@@ -984,6 +996,8 @@ const names = (w) => w.__posts.map((p) => p.name);
       fetchResponse: async () => { throw new TypeError('Failed to fetch'); },
       timers
     });
+    // Background health check runs in a vm sandbox with its own timers/fetch; it is not driven
+    // by __copilotScanCount, so a short wall-clock sleep (not settleScans) is appropriate here.
     await settle(1, 20);
     const status = await harness.sandbox.checkHealth();
     assert.strictEqual(status.connected, false);
