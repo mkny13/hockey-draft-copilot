@@ -909,15 +909,5 @@ module.exports = {
   buildEvaluation,
   findPlayer,
   bumpState,
-  loadData,
-  loadPlayers,
-  loadState,
-  saveState,
-  makeDefaultState,
-  getEvaluationCount: () => evaluationCallCount,
-  getStateRevision: () => stateRevision,
-  getDraftState: () => draftState,
-  setDraftState: (s) => { draftState = s; bumpState(); },
-  shutdown
+  getEvaluationCount: () => evaluationCallCount
 };
-

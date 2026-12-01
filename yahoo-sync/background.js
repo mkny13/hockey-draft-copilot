@@ -194,5 +194,5 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { checkHealth, validateSyncUrl, getSyncUrl };
+  module.exports = { checkHealth, validateSyncUrl };
 }
