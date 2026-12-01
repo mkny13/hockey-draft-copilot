@@ -173,6 +173,30 @@ aliases and ties, each tool with stub deps (GSAx math, situation filter, `min_gp
 directory), and a guard that `mcp/lib` never reads `draft_data*.json`, mentions
 `config.scoring`, or imports the SDK. It is part of the root `npm test`.
 
+### 8.1 Fixture provenance and upstream shape check
+
+Hand-trimmed fixtures can hide upstream renames, so each one is recorded and checked weekly.
+
+- `test/fixtures/mcp/manifest.json` has one entry per fixture file: `file`, `sourceUrl` (built with
+  the URL builders exported from `mcp/lib/sources.js`, for a fixed past season or date),
+  `recordedAt` (UTC ISO, or `"unknown-hand-trimmed"` when the capture date is not known) and
+  `trim` (what was cut). `test/test_mcp.js` asserts the manifest lists exactly the files in the
+  directory.
+- `mcp/lib/shapes.js` (`shapeOf`, `compareShapes`) reduces a response to its CSV header list or, for
+  JSON, its key paths with arrays collapsed to `[]` and leaf types. Only `missing` fields and
+  `typeChanged` count as drift; `added` fields are informational. `null` never counts as a type.
+- `node scripts/check_upstream_shapes.js` fetches every `sourceUrl` (20 s timeout, one retry, same
+  UA as `mcp/lib/fetch.js`, no cache) and prints a table. Exit 1 if any reachable source drifts;
+  0 if sources are merely unreachable (each logged as a `::warning::`); 1 if all are unreachable.
+  `npm test` never touches the network: the exit-code logic is tested with an injected fetch.
+- `.github/workflows/upstream-shapes.yml` runs it Mondays 12:00 UTC and on `workflow_dispatch`
+  (`contents: read`, no secrets; all sources are public). A failed run emails the repo owner.
+- **Re-recording:** if a run shows real drift, run `node scripts/check_upstream_shapes.js --record <file>`
+  (e.g. `mp_skaters.csv`). It re-fetches that fixture's `sourceUrl`, keeps the CSV header plus the
+  first 5 rows (JSON: arrays cut to 5 items) and stamps `recordedAt` and `trim` in the manifest. Then
+  run `npm test`, fix the decoder in `mcp/lib/` if needed, and note it in the PR. A re-recorded
+  fixture may no longer contain the players the tests rely on; adjust the tests with care.
+
 ## 9. Open questions
 
 None. The original design's fantasy questions (luck thresholds, assist luck, rest-of-season

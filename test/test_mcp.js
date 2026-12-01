@@ -346,6 +346,80 @@ function makeDeps() {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
+  // ---- upstream shape manifest + drift check (offline) ----
+  {
+    const { shapeOf, compareShapes } = require(path.join(root, 'mcp/lib/shapes'));
+    const check = require(path.join(root, 'scripts/check_upstream_shapes'));
+    const src = require(path.join(root, 'mcp/lib/sources'));
+    const manifest = JSON.parse(fx('manifest.json'));
+    const files = fs.readdirSync(FX).filter((f) => f !== 'manifest.json').sort();
+    assert.strictEqual(files.length, 16);
+    assert.deepStrictEqual(manifest.map((e) => e.file).sort(), files, 'manifest lists exactly the fixture files');
+    for (const e of manifest) {
+      assert(e.sourceUrl && e.recordedAt && e.trim, `${e.file} has sourceUrl, recordedAt, trim`);
+      assert(/^https:\/\/(moneypuck\.com|api\.nhle\.com|api-web\.nhle\.com)\//.test(e.sourceUrl), `${e.file} sourceUrl host`);
+      assert(e.recordedAt === 'unknown-hand-trimmed' || !Number.isNaN(Date.parse(e.recordedAt)), `${e.file} recordedAt`);
+      const kind = e.file.endsWith('.csv') ? 'csv' : 'json';
+      const sh = shapeOf(fx(e.file), kind);
+      assert(kind === 'csv' ? sh.length > 0 : Object.keys(sh).length > 0, `${e.file} shape non-empty`);
+    }
+    const byFile = Object.fromEntries(manifest.map((e) => [e.file, e.sourceUrl]));
+    assert.strictEqual(byFile['mp_skaters.csv'], src.mpSeasonUrl(2025, 'skaters'));
+    assert.strictEqual(byFile['nhl_skater_summary.json'], src.nhlStatsUrl('skater/summary', 2025));
+
+    // compareShapes
+    const csvA = shapeOf('a,b,c\n1,2,3\n', 'csv');
+    assert.deepStrictEqual(csvA, ['a', 'b', 'c']);
+    let d = compareShapes(csvA, shapeOf('a,c,z\n1,2,3\n', 'csv'));
+    assert.deepStrictEqual(d, { missing: ['b'], added: ['z'], typeChanged: [] });
+    const jA = shapeOf(JSON.stringify({ data: [{ id: 1, n: 'x' }, { id: 2, n: 'y' }], t: { u: true } }), 'json');
+    assert.deepStrictEqual(Object.keys(jA), ['data', 'data[]', 'data[].id', 'data[].n', 't', 't.u']);
+    d = compareShapes(jA, shapeOf(JSON.stringify({ data: [{ id: '1', n: 'x', extra: 1 }], t: { u: true } }), 'json'));
+    assert.deepStrictEqual(d.typeChanged.map((x) => x.path), ['data[].id']);
+    assert.deepStrictEqual(d.added, ['data[].extra']);
+    assert.deepStrictEqual(d.missing, []);
+    d = compareShapes(jA, shapeOf(JSON.stringify({ data: [{ id: 1 }], t: {} }), 'json'));
+    assert.deepStrictEqual(d.missing, ['data[].n', 't.u']);
+    // null in a live row is not a type change
+    d = compareShapes(jA, shapeOf(JSON.stringify({ data: [{ id: 1, n: 'x' }, { id: null, n: 'y' }], t: { u: true } }), 'json'));
+    assert.deepStrictEqual(d, { missing: [], added: [], typeChanged: [] });
+    // added-only is not drift
+    assert(!check.isDrift({ missing: [], added: ['q'], typeChanged: [] }));
+    assert(check.isDrift({ missing: ['q'], added: [], typeChanged: [] }));
+
+    // exit-code logic with injected fetch
+    const mini = manifest.slice(0, 3);
+    const okFetch = (mutate) => async (url) => {
+      const e = mini.find((m) => m.sourceUrl === url);
+      let body = fx(e.file);
+      if (mutate) body = mutate(e, body);
+      return { ok: true, status: 200, text: async () => body };
+    };
+    const quiet = { log: () => {}, retryDelayMs: 0, fixtureDir: FX };
+    assert.strictEqual((await check.run({ ...quiet, manifest: mini, fetchImpl: okFetch() })).code, 0, 'no drift -> 0');
+    const mutateFirst = (e, b) => (e.file.endsWith('.csv') ? b.replace(/^[^,]*,/, '') : b.replace(/"[a-zA-Z]+":/, '"zz":'));
+    const drifted = await check.run({ ...quiet, manifest: mini, fetchImpl: okFetch((e, b) => (e === mini[0] ? mutateFirst(e, b) : b)) });
+    assert.strictEqual(drifted.code, 1, 'drift -> 1');
+    let attempts = 0;
+    const flaky = async (url) => {
+      if (url === mini[1].sourceUrl) { attempts++; throw new Error('boom'); }
+      return okFetch()(url);
+    };
+    const warns = [];
+    const partial = await check.run({ ...quiet, log: (l) => warns.push(l), manifest: mini, fetchImpl: flaky });
+    assert.strictEqual(partial.code, 0, 'some unreachable, rest clean -> 0');
+    assert.strictEqual(attempts, 2, 'one retry');
+    assert(warns.some((l) => l.startsWith('::warning::') && l.includes(mini[1].file)));
+    const http403 = async () => ({ ok: false, status: 403, text: async () => '' });
+    assert.strictEqual((await check.run({ ...quiet, manifest: mini, fetchImpl: http403 })).code, 1, 'all unreachable -> 1');
+    const mixed = async (url) => (url === mini[0].sourceUrl ? okFetch(mutateFirst)(url) : http403());
+    assert.strictEqual((await check.run({ ...quiet, manifest: mini, fetchImpl: mixed })).code, 1, 'drift among reachable + others unreachable -> 1');
+
+    // workflow file
+    const wf = fs.readFileSync(path.join(root, '.github/workflows/upstream-shapes.yml'), 'utf8');
+    assert(/schedule:/.test(wf) && /workflow_dispatch/.test(wf) && /contents: read/.test(wf) && !/secrets\./.test(wf));
+  }
+
   // ---- guard: mcp/lib stays fantasy-free and board-free ----
   {
     const libDir = path.join(root, 'mcp', 'lib');

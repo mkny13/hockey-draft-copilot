@@ -39,22 +39,32 @@ async function csvRows(deps, url, ttl) {
   return { rows, fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
+// URL builders (shared with scripts/check_upstream_shapes.js and the fixture manifest).
+const mpSeasonUrl = (season, file) => `${MP_BASE}/seasonSummary/${season}/regular/${file}.csv`;
+const mpGameByGameUrl = (playerId, kind) => `${MP_BASE}/careers/gameByGame/regular/${kind}/${playerId}.csv`;
+const nhlStatsUrl = (report, season) => `${NHL_STATS}/${report}?limit=-1&cayenneExp=seasonId=${seasonId(season)}%20and%20gameTypeId=2`;
+const webUrl = (pathPart) => `${NHL_WEB}/${pathPart}`;
+const gameLogUrl = (playerId, season) => webUrl(`player/${playerId}/game-log/${seasonId(season)}/2`);
+const standingsUrl = (date) => webUrl(`standings/${date}`);
+const scheduleUrl = (date) => webUrl(`schedule/${date}`);
+const clubScheduleUrl = (team, season) => webUrl(`club-schedule-season/${team}/${seasonId(season)}`);
+
 function moneypuck(deps, season, file) {
-  return csvRows(deps, `${MP_BASE}/seasonSummary/${season}/regular/${file}.csv`, ttlFor(season, MP_TTL, deps));
+  return csvRows(deps, mpSeasonUrl(season, file), ttlFor(season, MP_TTL, deps));
 }
 
 function moneypuckGameByGame(deps, playerId, kind) {
-  return csvRows(deps, `${MP_BASE}/careers/gameByGame/regular/${kind}/${playerId}.csv`, MP_TTL);
+  return csvRows(deps, mpGameByGameUrl(playerId, kind), MP_TTL);
 }
 
 async function nhlStats(deps, report, season) {
-  const url = `${NHL_STATS}/${report}?limit=-1&cayenneExp=seasonId=${seasonId(season)}%20and%20gameTypeId=2`;
+  const url = nhlStatsUrl(report, season);
   const r = await deps.fetchJson(url, { ttl: ttlFor(season, NHL_TTL, deps) });
   return { rows: (r.data && r.data.data) || [], fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
 async function webJson(deps, pathPart, ttl) {
-  const r = await deps.fetchJson(`${NHL_WEB}/${pathPart}`, { ttl });
+  const r = await deps.fetchJson(webUrl(pathPart), { ttl });
   return { data: r.data, fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
@@ -85,4 +95,5 @@ const clubSchedule = (deps, team, season) =>
 module.exports = {
   SOURCE, currentSeason, resolveSeason, seasonId, moneypuck, moneypuckGameByGame, nhlStats,
   gameLog, landing, standings, schedule, clubSchedule,
+  mpSeasonUrl, mpGameByGameUrl, nhlStatsUrl, webUrl, gameLogUrl, standingsUrl, scheduleUrl, clubScheduleUrl,
 };
