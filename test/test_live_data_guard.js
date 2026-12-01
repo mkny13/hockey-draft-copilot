@@ -45,10 +45,12 @@ const state = async (base) => (await fetch(base + '/api/state')).json();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-guard-'));
   const stateFile = path.join(tmp, 'state.json');
   fs.writeFileSync(stateFile, JSON.stringify({ slot: 5, teams: 8, pickHistory: [], drafted: {}, mine: {}, currentPick: 1 }));
-  const { child, base } = await startServer(stateFile);
-  const board = JSON.parse(fs.readFileSync(path.join(ROOT, 'draft_data.json'), 'utf8')).players;
-  const [p1, p2, p3, p4] = board;
-  try {
+  let child = null;
+  try { // startServer sits inside the try so a failed start still removes the temp dir
+    let base;
+    ({ child, base } = await startServer(stateFile));
+    const board = JSON.parse(fs.readFileSync(path.join(ROOT, 'draft_data.json'), 'utf8')).players;
+    const [p1, p2, p3, p4] = board;
     await post(base, '/api/reset');
 
     // 1. Canonical-name matching: a differently-cased draft-room name is stored with the board's spelling
@@ -172,7 +174,7 @@ const state = async (base) => (await fetch(base + '/api/state')).json();
 
     console.log('ALL LIVE-DATA GUARD TESTS PASSED!');
   } finally {
-    child.kill('SIGKILL');
+    if (child) child.kill('SIGKILL');
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 })().catch((err) => { console.error(err); process.exit(1); });
