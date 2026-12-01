@@ -764,20 +764,23 @@ const names = (w) => w.__posts.map((p) => p.name);
     toast.innerHTML = '<div>Cale Makar / COL, D</div><div>R1, P3 - Team Denver</div>';
     wrap.appendChild(toast);
 
-    // Wait for the debounced scan to trigger after 300ms
-    await waitFor(() => (w.__copilotScanCount || 0) > initialScans);
-    // Settle across multiple 25ms interval cycles to ensure no trailing ticks fire
-    await settle(4, 25);
+    // Wait for the debounced scan to trigger after 300ms, and take the sweep count the moment it
+    // is first observed: per-mutation scanning (no debounce) would already show ~10+ sweeps here.
+    await waitFor(() => (w.__copilotScanCount || 0) > initialScans, 'debounced scan sweep must run after the burst');
+    const burstSweeps = (w.__copilotScanCount || 0) - initialScans;
+    // Then wait for further heartbeat sweeps to actually run (counter-driven, not a wall-clock
+    // sleep) so the no-duplicate-POST assertion below is tested against real later scans.
+    await settleScans(w, 3);
 
     assert.strictEqual(
-      (w.__copilotScanCount || 0) - initialScans,
+      burstSweeps,
       1,
       'A burst of 10+ DOM mutations inside the 300ms window triggers exactly one scan sweep'
     );
     assert.strictEqual(
       w.__posts.length - initialPosts,
       1,
-      'Exactly one pick POST is recorded from the burst'
+      'Exactly one pick POST is recorded from the burst (later heartbeat sweeps do not repost)'
     );
     assert.strictEqual(w.__posts[w.__posts.length - 1].name, 'Cale Makar');
     w.close();
