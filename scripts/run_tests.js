@@ -24,9 +24,11 @@ const DEFAULT_SLOW_MS = 10000;
 
 const BUDGET_FILE = path.resolve(__dirname, '..', 'test', 'timing_budget.json');
 const LEAK_SENTINEL = '__COPILOT_RUNNER_LEAKS__';
-const TMP_PREFIXES = ['copilot-', 'hockey-'];
 // Resource types that are stdio plumbing, not leaks.
 const IGNORED_RESOURCES = ['TTYWrap', 'PipeWrap', 'FSReqCallback'];
+
+// Written into TMPDIR by Node itself (V8 compile cache, e.g. via spawned npm), not by tests.
+const IGNORED_TMP_ENTRIES = ['node-compile-cache'];
 
 // Test files allowed to exit with live handles. Each entry needs a reason; leaks are
 // printed as warnings. Keys are test file basenames, values are { reason, types? }.
@@ -78,18 +80,18 @@ function gitStatusSnapshot(repoRoot) {
   }
 }
 
-function tmpSnapshot() {
+// Lists every entry in the per-file private TMPDIR (nothing else can write there).
+function tmpSnapshot(dir) {
+  if (!dir) return [];
   try {
-    return fs.readdirSync(os.tmpdir())
-      .filter((n) => TMP_PREFIXES.some((p) => n.startsWith(p)))
-      .map((n) => path.join(os.tmpdir(), n));
+    return fs.readdirSync(dir).filter((n) => !IGNORED_TMP_ENTRIES.includes(n)).map((n) => path.join(dir, n));
   } catch (_) {
     return [];
   }
 }
 
-function snapshotState(repoRoot) {
-  return { git: gitStatusSnapshot(repoRoot), tmp: tmpSnapshot() };
+function snapshotState(repoRoot, tmpDir) {
+  return { git: gitStatusSnapshot(repoRoot), tmp: tmpSnapshot(tmpDir) };
 }
 
 // Entries present in `after` but not in `before`.
@@ -132,9 +134,9 @@ function classifyOutcome({ file, rawOutcome, elapsedMs, leaks, diff, budget, bud
       return { outcome: 'leak', notes };
     }
   }
-  const dirty = diff ? diff.git.concat(diff.tmp) : [];
-  if (dirty.length) {
-    notes.push(`${file} left new files behind: ${dirty.join(', ')}`);
+  if (diff && (diff.git.length || diff.tmp.length)) {
+    if (diff.git.length) notes.push(`${file} left new repo file(s): ${diff.git.join(', ')}`);
+    if (diff.tmp.length) notes.push(`${file} left new temp entr(ies) in its private TMPDIR: ${diff.tmp.join(', ')}`);
     return { outcome: 'dirty', notes };
   }
   const over = evaluateBudget(file, elapsedMs, budget, budgetOff);
@@ -174,13 +176,15 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
     let forceKillTimer = null;
     let settled = false;
 
-    const before = snapshotState(repoRoot);
+    const privateTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-tmp-'));
+    const removePrivateTmp = () => fs.rmSync(privateTmp, { recursive: true, force: true });
+    const before = snapshotState(repoRoot, privateTmp);
     let stderrText = '';
     const spawnArgs = opts.preloadPath ? ['--require', opts.preloadPath, filePath] : [filePath];
 
     const child = spawn(process.execPath, spawnArgs, {
       cwd: repoRoot,
-      env: process.env,
+      env: { ...process.env, TMPDIR: privateTmp, TMP: privateTmp, TEMP: privateTmp },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -211,6 +215,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
         if (!settled) {
           settled = true;
           cleanup();
+          removePrivateTmp();
           const elapsedMs = Date.now() - startTime;
           console.error(`\nTIMEOUT: ${fileLabel} exceeded ${timeoutMs}ms limit`);
           resolve({
@@ -250,12 +255,13 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
         rawOutcome: outcome,
         elapsedMs,
         leaks: parseLeakSentinel(stderrText),
-        diff: diffSnapshots(before, snapshotState(repoRoot)),
+        diff: diffSnapshots(before, snapshotState(repoRoot, privateTmp)),
         budget: opts.budget,
         budgetOff: opts.budgetOff,
         allowlist: opts.allowlist || HANDLE_LEAK_ALLOWLIST,
       });
       outcome = classified.outcome;
+      removePrivateTmp();
       for (const note of classified.notes) {
         console.error(`${note.startsWith('WARNING') ? '' : 'GUARD: '}${note}`);
       }
@@ -272,6 +278,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
       if (settled) return;
       settled = true;
       cleanup();
+      removePrivateTmp();
 
       const elapsedMs = Date.now() - startTime;
       console.error(`Failed to start ${fileLabel}: ${err.message}`);

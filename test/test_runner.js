@@ -64,34 +64,47 @@ function mkTmp(prefix) {
     const dirtyDirFile = path.join(fixDir, 'dirty-dir.txt');
     const slowFile = path.join(fixDir, 'fix_slow.js');
     const okFile = path.join(fixDir, 'fix_ok.js');
-    const preExistingDir = mkTmp('copilot-fixture-');
     fs.writeFileSync(leakFile, "setInterval(() => {}, 1000); process.exit(0);\n");
     fs.writeFileSync(dirtyFile, `require('fs').writeFileSync(${JSON.stringify(dirtyDirFile)}, require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'copilot-fixture-')));\n`);
     fs.writeFileSync(slowFile, "setTimeout(() => {}, 400);\n");
     fs.writeFileSync(okFile, "// nothing\n");
 
+    const errLines = [];
     const quiet = (fn) => {
       const o = console.log, e = console.error;
-      console.log = () => {}; console.error = () => {};
+      console.log = () => {}; console.error = (...a) => { errLines.push(a.join(' ')); };
       return fn().finally(() => { console.log = o; console.error = e; });
     };
+    const runnerTmpEntries = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('runner-tmp-'));
     const budgetAll = { 'fix_leak.js': 5000, 'fix_dirty.js': 5000, 'fix_slow.js': 100, 'fix_ok.js': 5000 };
-    const before = new Set(fs.readdirSync(os.tmpdir()));
+    const runnerTmpBefore = new Set(runnerTmpEntries());
     const { results } = await quiet(() => runTests([leakFile, dirtyFile, slowFile, okFile], { budget: budgetAll, budgetOff: false, allowlist: {} }));
     const status = Object.fromEntries(results.map((r) => [r.file, r.outcome]));
-    const concurrentDir = mkTmp('copilot-fixture-');
     const dirtyDir = fs.readFileSync(dirtyDirFile, 'utf8');
-    assert.strictEqual(path.dirname(dirtyDir), os.tmpdir());
-    assert(path.basename(dirtyDir).startsWith('copilot-fixture-'));
-    assert(!before.has(path.basename(dirtyDir)), 'dirty fixture directory must be new');
-    fs.rmSync(dirtyDir, { recursive: true, force: true });
-    assert(fs.existsSync(preExistingDir), 'cleanup must preserve pre-existing fixture directories');
-    assert(fs.existsSync(concurrentDir), 'cleanup must preserve directories created by another process during the run');
-    assert(!fs.existsSync(dirtyDir), 'cleanup must remove the dirty fixture directory');
+    assert.notStrictEqual(path.dirname(dirtyDir), os.tmpdir(), 'child os.tmpdir() must be a private dir, not the shared one');
+    assert(path.basename(path.dirname(dirtyDir)).startsWith('runner-tmp-'), `child TMPDIR should be runner-tmp-*: ${dirtyDir}`);
+    assert(!fs.existsSync(path.dirname(dirtyDir)), 'runner must remove the private TMPDIR afterward');
+    assert(!fs.existsSync(dirtyDir), 'dirty fixture directory must go with the private TMPDIR');
+    assert.deepStrictEqual(runnerTmpEntries().filter((n) => !runnerTmpBefore.has(n)), [], 'no runner-tmp-* may remain');
     assert.strictEqual(status['fix_leak.js'], 'leak');
     assert.strictEqual(status['fix_dirty.js'], 'dirty');
     assert.strictEqual(status['fix_slow.js'], 'over-budget');
     assert.strictEqual(status['fix_ok.js'], 'pass');
+    assert(errLines.some((l) => /fix_dirty\.js/.test(l) && /temp entr/.test(l) && /copilot-fixture-/.test(l)), `dirty message should name the temp artifact:\n${errLines.join('\n')}`);
+    assert(classifyOutcome({ ...base, diff: { git: ['?? x'], tmp: [] } }).notes.join('\n').includes('new repo file'), 'repo-file note names its kind');
+
+    // an unrelated actor creating copilot-* in the shared tmpdir mid-run must not make a file dirty
+    const goFile = path.join(fixDir, 'go.flag');
+    const waitFile = path.join(fixDir, 'fix_wait.js');
+    fs.writeFileSync(waitFile, `const fs = require('fs'); const t = Date.now(); (function w() { if (fs.existsSync(${JSON.stringify(goFile)}) || Date.now() - t > 8000) return; setTimeout(w, 20); })();\n`);
+    let unrelated = null;
+    const racing = quiet(() => runTests([waitFile], { budget: { 'fix_wait.js': 20000 }, budgetOff: false, allowlist: {} }));
+    await new Promise((r) => setTimeout(r, 500));
+    unrelated = mkTmp('copilot-unrelated-');
+    fs.writeFileSync(goFile, 'go');
+    const raced = await racing;
+    assert.strictEqual(raced.results[0].outcome, 'pass', 'unrelated copilot-* dir in shared tmpdir must not cause dirty');
+    assert(fs.existsSync(unrelated), 'runner must not touch unrelated temp dirs');
 
     // missing budget entry fails; TEST_BUDGET=off lets it pass
     const noBudget = await quiet(() => runTests([okFile], { budget: {}, budgetOff: false, allowlist: {} }));
