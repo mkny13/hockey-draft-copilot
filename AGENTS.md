@@ -93,3 +93,6 @@ npm run test:quick   # engine + data only
 - The extension's `host_permissions` and content-script `matches` cover only the fantasy draft hosts (`https://fantasy.espn.com/*`, `https://*.fantasysports.yahoo.com/*`) plus `http://localhost:3333/*` for the health check — never bare ESPN/Yahoo domains.
 - No credentials or `.env` files are used anywhere in this project. Tracked files contain zero secrets, credentials, or private personal data, and documentation screenshots (`docs/screenshots/app.png` and `docs/screenshots/hud.png`) are non-sensitive synthetic UI assets.
 - Untrusted draft-room text (player names, stored sync URLs) is escaped at render time in both the app UI and the in-room HUD.
+
+## Finishing a task
+When you finish a build or any multi-step task, end your final message with a "Manual steps for the owner" section: a numbered list of anything Mike still has to do (commit, push, deploy, decide, test), or "None".
