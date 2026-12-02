@@ -25,7 +25,7 @@ const DEFAULT_SLOW_MS = 10000;
 const BUDGET_FILE = path.resolve(__dirname, '..', 'test', 'timing_budget.json');
 const LEAK_SENTINEL = '__COPILOT_RUNNER_LEAKS__';
 // Resource types that are stdio plumbing, not leaks.
-const IGNORED_RESOURCES = ['TTYWrap', 'PipeWrap', 'FSReqCallback'];
+const IGNORED_RESOURCES = ['TTYWrap', 'PipeWrap'];
 
 // Written into TMPDIR by Node itself (V8 compile cache, e.g. via spawned npm), not by tests.
 const IGNORED_TMP_ENTRIES = ['node-compile-cache'];

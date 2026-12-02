@@ -66,6 +66,8 @@ function mkTmp(prefix) {
     const okFile = path.join(fixDir, 'fix_ok.js');
     fs.writeFileSync(leakFile, "setInterval(() => {}, 1000); process.exit(0);\n");
     fs.writeFileSync(dirtyFile, `require('fs').writeFileSync(${JSON.stringify(dirtyDirFile)}, require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'copilot-fixture-')));\n`);
+    const fsLeakFile = path.join(fixDir, 'fix_fsleak.js');
+    fs.writeFileSync(fsLeakFile, "require('fs').readFile(__filename, () => {}); process.exit(0);\n");
     fs.writeFileSync(slowFile, "setTimeout(() => {}, 400);\n");
     fs.writeFileSync(okFile, "// nothing\n");
 
@@ -76,9 +78,9 @@ function mkTmp(prefix) {
       return fn().finally(() => { console.log = o; console.error = e; });
     };
     const runnerTmpEntries = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('runner-tmp-'));
-    const budgetAll = { 'fix_leak.js': 5000, 'fix_dirty.js': 5000, 'fix_slow.js': 100, 'fix_ok.js': 5000 };
+    const budgetAll = { 'fix_leak.js': 5000, 'fix_dirty.js': 5000, 'fix_slow.js': 100, 'fix_ok.js': 5000, 'fix_fsleak.js': 5000 };
     const runnerTmpBefore = new Set(runnerTmpEntries());
-    const { results } = await quiet(() => runTests([leakFile, dirtyFile, slowFile, okFile], { budget: budgetAll, budgetOff: false, allowlist: {} }));
+    const { results } = await quiet(() => runTests([leakFile, dirtyFile, slowFile, okFile, fsLeakFile], { budget: budgetAll, budgetOff: false, allowlist: {} }));
     const status = Object.fromEntries(results.map((r) => [r.file, r.outcome]));
     const dirtyDir = fs.readFileSync(dirtyDirFile, 'utf8');
     assert.notStrictEqual(path.dirname(dirtyDir), os.tmpdir(), 'child os.tmpdir() must be a private dir, not the shared one');
@@ -87,6 +89,7 @@ function mkTmp(prefix) {
     assert(!fs.existsSync(dirtyDir), 'dirty fixture directory must go with the private TMPDIR');
     assert.deepStrictEqual(runnerTmpEntries().filter((n) => !runnerTmpBefore.has(n)), [], 'no runner-tmp-* may remain');
     assert.strictEqual(status['fix_leak.js'], 'leak');
+    assert.strictEqual(status['fix_fsleak.js'], 'leak', 'an unfinished fs request at exit must be reported as a leak');
     assert.strictEqual(status['fix_dirty.js'], 'dirty');
     assert.strictEqual(status['fix_slow.js'], 'over-budget');
     assert.strictEqual(status['fix_ok.js'], 'pass');
