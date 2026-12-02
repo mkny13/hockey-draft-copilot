@@ -37,6 +37,9 @@ npm run test:quick   # engine + data only
 
 - `DRAFT_STATE_FILE` (`server.js`): `test/test_server.js` spawns the real server against a temp state file, so tests never touch the live `draft_state.json`.
 - `window.__COPILOT_SCAN_MS` and `window.__copilotScanInterval` (`yahoo-sync/content.js`): let jsdom set the scan cadence and clear the scan loop so the harness can exit.
+- `window.__COPILOT_RETRY_MS` (`yahoo-sync/content.js`): overrides the pending-pick queue flush and retry delay.
+- Timer and observer handles in `yahoo-sync/content.js`, so a harness can clear them: `window.__copilotScanTimer` (debounced scan), `window.__copilotTabRescanTimer` (rescan after switching the draft-room tab), `window.__copilotPendingRetryTimer` (pending-pick retry), `window.__copilotWsReconnectTimer` (WebSocket reconnect), and `window.__copilotObserver` (the `MutationObserver`). `window.__copilotScanCount` counts completed scans.
+- `healthCheckInterval` (`yahoo-sync/background.js`): the named 5-second health `setInterval` handle, so it can be stopped. `checkHealth()` skips the network call when no ESPN or Yahoo draft tab is open.
 - `__fetchMode` (the jsdom `fetch` stub in `test/test_sync.js`): `'fail'` (or a function returning it) drives failure-path tests.
 - `TEST_TIMEOUT_MS` / `TEST_SLOW_MS` (`scripts/run_tests.js`): per-file kill limit and slow-test warning threshold.
 - `TEST_BUDGET` (`scripts/run_tests.js`): `TEST_BUDGET=off` disables the per-file timing ceilings in `test/timing_budget.json` (local debugging only). The runner also fails a file as `leak` (live handles at exit, unless in `HANDLE_LEAK_ALLOWLIST` with a reason), `dirty` (new `git status` entries, or anything left in the file's private per-file `TMPDIR`), or `over-budget`.
