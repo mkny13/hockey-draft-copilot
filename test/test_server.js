@@ -383,6 +383,40 @@ const httpGet = (port, pathName, headers = {}, host = '127.0.0.1') => new Promis
     assert.strictEqual(okSettings.state.rosterLimits.UNKNOWN_KEY, undefined, 'unknown rosterLimits key ignored');
     assert.strictEqual(okSettings.state.rosterLimits.F, prevSettings.rosterLimits.F, 'non-integer roster limit ignored');
 
+    // Partial / empty / malformed bodies: only supplied fields change, response shape is stable
+    const partial = await post(base, '/api/settings', { stdDev: 9 });
+    assert.strictEqual(partial.status, 200, 'partial body returns 200');
+    const partialBody = await partial.json();
+    assert.strictEqual(partialBody.success, true);
+    assert.strictEqual(partialBody.state.stdDev, 9);
+    assert.strictEqual(partialBody.state.teams, 6, 'unsupplied teams unchanged');
+    assert.strictEqual(partialBody.state.currentPick, 25, 'unsupplied currentPick unchanged');
+    const emptyBody = await post(base, '/api/settings', {});
+    assert.strictEqual(emptyBody.status, 200, 'empty body returns 200');
+    const badRl = await post(base, '/api/settings', { rosterLimits: [1] });
+    assert.strictEqual(badRl.status, 400);
+    assert.deepStrictEqual(await badRl.json(), { error: 'rosterLimits must be an object' });
+    const badTeams = await post(base, '/api/settings', { teams: 'abc' });
+    assert.strictEqual(badTeams.status, 400);
+    assert.deepStrictEqual(await badTeams.json(), { error: 'teams must be an integer between 2 and 32' });
+    const badSlot = await post(base, '/api/settings', { slot: 7 });
+    assert.deepStrictEqual(await badSlot.json(), { error: 'slot must be an integer between 1 and 6' });
+
+    // validateSettings is pure: { ok, settings, error }
+    const { validateSettings } = srvModule;
+    assert.deepStrictEqual(validateSettings({ slot: 3 }, { teams: 8 }), {
+      ok: true,
+      settings: { teams: undefined, slot: 3, stdDev: undefined, currentPick: undefined, rosterLimits: undefined }
+    });
+    assert.deepStrictEqual(validateSettings({ teams: 4, slot: 5 }, { teams: 8 }), {
+      ok: false, error: 'slot must be an integer between 1 and 4'
+    });
+    assert.strictEqual(validateSettings(undefined, { teams: 8 }).ok, true);
+    assert.deepStrictEqual(
+      validateSettings({ rosterLimits: { C: '3', BOGUS: 1, F: 'x' } }, { teams: 8 }).settings.rosterLimits,
+      { C: 3 }
+    );
+
     // Restore standard settings for subsequent tests
     await post(base, '/api/settings', { slot: 5, teams: 8, stdDev: 7.0, currentPick: 20, rosterLimits: prevSettings.rosterLimits });
     console.log('✓ Settings validation and rosterLimits filtering pass');

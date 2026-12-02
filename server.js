@@ -762,69 +762,61 @@ app.get('/api/report', (req, res) => {
   }
 });
 
+// Validate one optional bounded numeric setting. Returns { value } (undefined when absent) or { error }.
+function validateBoundedSetting(raw, parse, min, max, message) {
+  if (raw === undefined) return { value: undefined };
+  const v = parse(raw, min, max);
+  return v === null ? { error: message } : { value: v };
+}
+
+// Keep known roster keys with integer values; non-integers and unknown keys are ignored.
+function validateRosterLimits(rosterLimits) {
+  if (rosterLimits === undefined) return { value: undefined };
+  if (typeof rosterLimits !== 'object' || rosterLimits === null || Array.isArray(rosterLimits)) {
+    return { error: 'rosterLimits must be an object' };
+  }
+  const filtered = {};
+  for (const [key, rawVal] of Object.entries(rosterLimits)) {
+    if (!KNOWN_ROSTER_KEYS.has(key)) continue;
+    const val = typeof rawVal === 'number'
+      ? rawVal
+      : (typeof rawVal === 'string' && /^-?\d+$/.test(rawVal.trim()) ? parseInt(rawVal.trim(), 10) : NaN);
+    if (!Number.isInteger(val)) continue;
+    if (val < 0 || val > 50) {
+      return { error: `rosterLimits.${key} must be an integer between 0 and 50` };
+    }
+    filtered[key] = val;
+  }
+  return { value: filtered };
+}
+
+// Pure: validates a /api/settings body against the current state (reads current.teams only).
+// Returns { ok: true, settings } with only the supplied fields, or { ok: false, error }.
+function validateSettings(body, current) {
+  const { slot, teams, stdDev, currentPick, rosterLimits } = body || {};
+  const t = validateBoundedSetting(teams, parseBoundedInt, 2, 32, 'teams must be an integer between 2 and 32');
+  if (t.error) return { ok: false, error: t.error };
+  const effectiveTeams = t.value !== undefined ? t.value : current.teams;
+  const s = validateBoundedSetting(slot, parseBoundedInt, 1, effectiveTeams, `slot must be an integer between 1 and ${effectiveTeams}`);
+  if (s.error) return { ok: false, error: s.error };
+  const sd = validateBoundedSetting(stdDev, parseBoundedFloat, 0.1, 100, 'stdDev must be a number between 0.1 and 100');
+  if (sd.error) return { ok: false, error: sd.error };
+  const cp = validateBoundedSetting(currentPick, parseBoundedInt, 1, 2000, 'currentPick must be an integer between 1 and 2000');
+  if (cp.error) return { ok: false, error: cp.error };
+  const rl = validateRosterLimits(rosterLimits);
+  if (rl.error) return { ok: false, error: rl.error };
+  return {
+    ok: true,
+    settings: { teams: t.value, slot: s.value, stdDev: sd.value, currentPick: cp.value, rosterLimits: rl.value }
+  };
+}
+
 app.post('/api/settings', (req, res) => {
-  const { slot, teams, stdDev, currentPick, rosterLimits } = req.body || {};
-
-  let newTeams = undefined;
-  if (teams !== undefined) {
-    const t = parseBoundedInt(teams, 2, 32);
-    if (t === null) {
-      return res.status(400).json({ error: 'teams must be an integer between 2 and 32' });
-    }
-    newTeams = t;
+  const v = validateSettings(req.body, draftState);
+  if (!v.ok) {
+    return res.status(400).json({ error: v.error });
   }
-
-  const effectiveTeams = newTeams !== undefined ? newTeams : draftState.teams;
-
-  let newSlot = undefined;
-  if (slot !== undefined) {
-    const s = parseBoundedInt(slot, 1, effectiveTeams);
-    if (s === null) {
-      return res.status(400).json({ error: `slot must be an integer between 1 and ${effectiveTeams}` });
-    }
-    newSlot = s;
-  }
-
-  let newStdDev = undefined;
-  if (stdDev !== undefined) {
-    const sd = parseBoundedFloat(stdDev, 0.1, 100);
-    if (sd === null) {
-      return res.status(400).json({ error: 'stdDev must be a number between 0.1 and 100' });
-    }
-    newStdDev = sd;
-  }
-
-  let newCurrentPick = undefined;
-  if (currentPick !== undefined) {
-    const cp = parseBoundedInt(currentPick, 1, 2000);
-    if (cp === null) {
-      return res.status(400).json({ error: 'currentPick must be an integer between 1 and 2000' });
-    }
-    newCurrentPick = cp;
-  }
-
-  let filteredRosterLimits = undefined;
-  if (rosterLimits !== undefined) {
-    if (typeof rosterLimits !== 'object' || rosterLimits === null || Array.isArray(rosterLimits)) {
-      return res.status(400).json({ error: 'rosterLimits must be an object' });
-    }
-    filteredRosterLimits = {};
-    for (const [key, rawVal] of Object.entries(rosterLimits)) {
-      if (!KNOWN_ROSTER_KEYS.has(key)) {
-        continue;
-      }
-      const val = typeof rawVal === 'number'
-        ? rawVal
-        : (typeof rawVal === 'string' && /^-?\d+$/.test(rawVal.trim()) ? parseInt(rawVal.trim(), 10) : NaN);
-      if (!Number.isInteger(val)) {
-        continue;
-      }
-      if (val < 0 || val > 50) {
-        return res.status(400).json({ error: `rosterLimits.${key} must be an integer between 0 and 50` });
-      }
-      filteredRosterLimits[key] = val;
-    }
-  }
+  const { teams: newTeams, slot: newSlot, stdDev: newStdDev, currentPick: newCurrentPick, rosterLimits: filteredRosterLimits } = v.settings;
 
   if (newTeams !== undefined) draftState.teams = newTeams;
   if (newSlot !== undefined) draftState.slot = newSlot;
@@ -909,5 +901,6 @@ module.exports = {
   buildEvaluation,
   findPlayer,
   bumpState,
+  validateSettings,
   getEvaluationCount: () => evaluationCallCount
 };
