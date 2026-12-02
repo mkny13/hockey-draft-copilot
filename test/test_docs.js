@@ -514,3 +514,30 @@ assert(/window\.GameTheory|root\.GameTheory/.test(fs.readFileSync(path.join(repo
 console.log('✓ AGENTS.md code-map gametheory.js functions are exported');
 
 console.log('ALL DOCS TESTS PASSED!');
+
+// 9. Test seams: every `window.__copilot*` / `window.__COPILOT_*` handle assigned or read in
+// yahoo-sync/*.js is named in the AGENTS.md "Test seams" section, and the named background.js
+// health interval is documented there too.
+{
+  const seamsStart = agentsMd.indexOf('## Test seams');
+  assert(seamsStart !== -1, 'AGENTS.md is missing the "## Test seams" section');
+  const seamsRest = agentsMd.slice(seamsStart + 3);
+  const seamsEnd = seamsRest.search(/\n## /);
+  const seamsSection = seamsEnd === -1 ? seamsRest : seamsRest.slice(0, seamsEnd);
+  const syncDir = path.join(repoRoot, 'yahoo-sync');
+  const handles = new Set();
+  for (const file of fs.readdirSync(syncDir).filter((f) => f.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(syncDir, file), 'utf8');
+    for (const m of src.matchAll(/window\.(__[Cc][Oo][Pp][Ii][Ll][Oo][Tt]\w*)/g)) handles.add(m[1]);
+  }
+  assert(handles.size > 0, 'expected at least one window.__copilot* handle in yahoo-sync/*.js');
+  for (const h of handles) {
+    assert(new RegExp('`(?:window\\.)?' + h + '`').test(seamsSection),
+      `AGENTS.md "Test seams" does not name window.${h} (assigned in yahoo-sync/)`);
+  }
+  const bg = fs.readFileSync(path.join(syncDir, 'background.js'), 'utf8');
+  const intervalName = (bg.match(/const (\w+)\s*=\s*setInterval\(/) || [])[1];
+  assert(intervalName, 'background.js health interval handle not found');
+  assert(seamsSection.includes('`' + intervalName + '`'),
+    `AGENTS.md "Test seams" does not name background.js ${intervalName}`);
+}
