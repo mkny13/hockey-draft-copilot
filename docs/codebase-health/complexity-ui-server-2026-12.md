@@ -12,14 +12,14 @@ Part of #183, issue #188. Behaviour is unchanged; render output and `/api/settin
 
 | Function | File | Before | After | Status |
 | --- | --- | --- | --- | --- |
-| `renderBoardTable` | `public/js/app.js` | 30 | ≤ 15 (no warning) | refactored |
-| `renderShortlist` | `public/js/app.js` | 27 | ≤ 15 (no warning) | refactored |
-| `renderSidebar` | `public/js/app.js` | 27 | ≤ 15 (no warning) | refactored |
-| `POST /api/settings` handler | `server.js` | 28 | ≤ 15 (no warning) | refactored |
+| `renderBoardTable` | `public/js/app.js` | 30 | 5 | refactored |
+| `renderShortlist` | `public/js/app.js` | 27 | 4 | refactored |
+| `renderSidebar` | `public/js/app.js` | 27 | 9 | refactored |
+| `POST /api/settings` handler | `server.js` | 28 | 7 | refactored |
 | `getPickHistoryIntegrity` | `server.js` | 18 | 18 | out of scope |
 | `POST /api/repair-pick` handler | `server.js` | 17 | 17 | out of scope |
 
-ESLint only reports functions above the threshold, so "≤ 15" means no warning is emitted for the function or any of the helpers extracted from it.
+After-scores were measured with the same command at threshold 0. The largest extracted helpers are `buildBoardRow` 12, `validateRosterLimits` 13 and `buildShortlistCard` 10, with `validateSettings` at 8; none exceeds 15.
 
 ## What changed
 
