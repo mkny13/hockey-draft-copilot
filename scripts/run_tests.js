@@ -354,12 +354,9 @@ if (require.main === module) {
 module.exports = {
   TEST_FILES,
   runTests,
-  runTestFile,
   HANDLE_LEAK_ALLOWLIST,
   LEAK_SENTINEL,
-  leakPreloadSource,
   parseLeakSentinel,
-  snapshotState,
   diffSnapshots,
   evaluateBudget,
   classifyOutcome,

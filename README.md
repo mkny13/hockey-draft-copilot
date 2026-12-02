@@ -124,7 +124,7 @@ Located in [`yahoo-sync/`](yahoo-sync/):
 npm test          # full suite via scripts/run_tests.js (~20s)
 npm run test:quick  # engine + data only (what ./start.sh runs before launching)
 ```
-Plain Node `assert` executed sequentially via `scripts/run_tests.js`, reporting per-file timing, slow test warnings (`TEST_SLOW_MS`, default 10000ms), per-file timeouts (`TEST_TIMEOUT_MS`, default 120000ms), and mechanical guards that fail a file as `leak` (live handles at exit), `dirty` (new repo or `copilot-*`/`hockey-*` temp files) or `over-budget` (ceilings in `test/timing_budget.json`; `TEST_BUDGET=off` disables that check for local debugging). Subsets can be run with `node scripts/run_tests.js <file>...`. `jsdom` (dev dependency) simulates the draft-room DOM.
+Plain Node `assert` executed sequentially via `scripts/run_tests.js`, reporting per-file timing, slow test warnings (`TEST_SLOW_MS`, default 10000ms), per-file timeouts (`TEST_TIMEOUT_MS`, default 120000ms), and mechanical guards that fail a file as `leak` (live handles at exit), `dirty` (new `git status` entries, or anything left in the file's private per-file `TMPDIR`) or `over-budget` (ceilings in `test/timing_budget.json`; `TEST_BUDGET=off` disables that check for local debugging). Subsets can be run with `node scripts/run_tests.js <file>...`. `jsdom` (dev dependency) simulates the draft-room DOM.
 
 | File | Covers |
 |---|---|
@@ -137,7 +137,7 @@ Plain Node `assert` executed sequentially via `scripts/run_tests.js`, reporting 
 | `test/test_mcp.js` | NHL stats MCP server logic (`mcp/lib/`) offline from fixtures: CSV parsing, name/team normalization, each of the seven tools (GSAx math, filters, field selection, past seasons), `include_xg` only when asked, disk cache TTL and stale-on-error, and a guard that nothing reads the draft board |
 | `test/test_live_data_guard.js` | Live-data guard against the real server on a synthetic draft state: canonical-name matching, duplicate rejection, pick-number contiguity, `pickHistoryIntegrity` accuracy, and `/api/repair-pick` backfill without advancing `currentPick` |
 | `test/test_dependencies.js` | Dependency vetting and security guard: asserts all non-baseline dependencies in `package-lock.json` are recorded in `docs/dependency-vetting.json` with required publisher, repository, UTC version publication date, and registry source, rejects package creation dates, and validates zero advisories via programmatic `npm audit` |
-| `test/test_runner.js` | Runner guards against throwaway fixture test files: a leaked `setInterval` before `process.exit(0)` is `leak`, a leftover `copilot-*` temp dir is `dirty`, a slow file is `over-budget`, a file missing from `test/timing_budget.json` fails, and every leak-allowlist entry has a reason |
+| `test/test_runner.js` | Runner guards against throwaway fixture test files: a leaked `setInterval` before `process.exit(0)` is `leak`, a temp dir left in its private `TMPDIR` is `dirty`, a slow file is `over-budget`, a file missing from `test/timing_budget.json` fails, and every leak-allowlist entry has a reason |
 | `test/test_mock_draft.js` | Strategy regression: the engine beats a pure-ADP drafter, fills 2 goalies and a full lineup, and drafts are deterministic |
 
 ---

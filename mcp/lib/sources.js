@@ -89,7 +89,7 @@ const clubSchedule = (deps, team, season) =>
   webJson(deps, `club-schedule-season/${team}/${seasonId(season)}`, ttlFor(season, NHL_TTL, deps));
 
 module.exports = {
-  SOURCE, currentSeason, resolveSeason, seasonId, moneypuck, moneypuckGameByGame, nhlStats,
+  SOURCE, resolveSeason, moneypuck, moneypuckGameByGame, nhlStats,
   gameLog, landing, standings, schedule, clubSchedule,
   mpSeasonUrl, nhlStatsUrl,
 };

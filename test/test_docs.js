@@ -115,6 +115,32 @@ for (const file of testFiles) {
   );
 }
 
+// 2b. The runner's TEST_FILES is exactly the set of test/test_*.js files on disk (no stale entries),
+// AGENTS.md "Build and Verify" names exactly that set, and its "all <N> files" count matches.
+assert.deepStrictEqual(
+  [...runnerTestFiles].sort(),
+  testFiles,
+  'scripts/run_tests.js TEST_FILES must equal the test/test_*.js files on disk'
+);
+const buildVerifySection = (agentsMd.split('\n## Build and Verify\n')[1] || '').split('\n## ')[0];
+const documentedTestFiles = [...new Set([...buildVerifySection.matchAll(/`test\/(test_[a-z_]+\.js)`/g)].map((m) => m[1]))].sort();
+assert.deepStrictEqual(
+  documentedTestFiles,
+  testFiles,
+  'AGENTS.md "Build and Verify" must list exactly the test files scripts/run_tests.js runs'
+);
+const countWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'];
+assert(
+  agentsMd.includes(`for all ${countWords[testFiles.length]} files`),
+  `AGENTS.md must say "for all ${countWords[testFiles.length]} files" (the number of test files the runner runs)`
+);
+// README names the runner guard outcomes as the code defines them (dirty = new repo files or
+// anything left in the file's private TMPDIR, not name-matched temp files).
+assert(
+  /private[^.]*`?TMPDIR`?/.test(readmeMd) && !/copilot-\*`?\/`?hockey-\*/.test(readmeMd),
+  'README.md "Running Tests" must describe `dirty` as new repo files or leftovers in the per-file private TMPDIR'
+);
+
 // 3. Every process.env.X name read by server.js appears in README.md and AGENTS.md,
 // and all env-var default values mentioned in AGENTS.md match server.js bidirectionally.
 const envRegex = /process\.env\.([A-Z0-9_]+)/g;
