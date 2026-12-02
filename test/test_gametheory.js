@@ -788,4 +788,56 @@ assert.deepStrictEqual(gdOptions, {
 });
 console.log('✓ Characterization: gradeDraft full output locked (options supplied)');
 
+// 29. Characterization for the #187 complexity refactor (behaviour-preserving)
+{
+  const mcPlayers187 = [];
+  for (let i = 1; i <= 60; i++) mcPlayers187.push({ name: 'P' + i, pos: ['C'], adp: i, vorp: 10, rank: i });
+  // normalizeMonteCarloConfig: invalid / missing fields fall back to defaults
+  const bad = GT.runMonteCarlo(mcPlayers187, 'junk', undefined, -5, { seed: 3, targets: ['P20'], noiseStd: -1 });
+  assert.strictEqual(bad.teams, 8);
+  assert.strictEqual(bad.rounds, 10);
+  assert.strictEqual(bad.simulations, 1, 'negative simulations clamp to 1');
+  assert.strictEqual(bad.slot, 1);
+  assert.strictEqual(bad.currentPick, 1);
+  assert.strictEqual(bad.noiseStd, 7);
+  const zero = GT.runMonteCarlo(mcPlayers187, { teams: 'x', slot: 0, seed: 3, stdDev: 4, targets: ['P20'] }, 0, 0);
+  assert.strictEqual(zero.teams, 8);
+  assert.strictEqual(zero.rounds, 10);
+  assert.strictEqual(zero.simulations, 500, 'zero simulations falls back to 500');
+  assert.strictEqual(zero.noiseStd, 4, 'stdDev is used when noiseStd is absent');
+  const viaOptions = GT.runMonteCarlo(mcPlayers187, null, 3, 2, { slot: 4, currentPick: 5, noiseStd: 2.5, seed: 1, targets: ['P20'] });
+  assert.strictEqual(viaOptions.slot, 4);
+  assert.strictEqual(viaOptions.currentPick, 5);
+  assert.strictEqual(viaOptions.noiseStd, 2.5);
+  assert.strictEqual(viaOptions.rounds, 3);
+
+  // computeTargetTradeoffs: empty board and a lone candidate (no alternatives)
+  assert.deepStrictEqual(GT.computeTargetTradeoffs([], 5, 7), { tradeoffs: {}, pTop: null, pChallenger: null, bestGTCandidate: null, topNetGain: -999 });
+  const solo = GT.computeTargetTradeoffs([{ name: 'Solo', adjVorp: 5, survivalProb: 0.5, dropoff: 3, posLabel: 'C', pos: ['C'], action: 'x' }], 5, 7);
+  assert.strictEqual(solo.pChallenger, null);
+  assert.strictEqual(solo.bestGTCandidate, null);
+  assert.strictEqual(solo.tradeoffs.Solo.cmp, null);
+  assert.strictEqual(solo.tradeoffs.Solo.netGain, 0);
+  assert.strictEqual(solo.tradeoffs.Solo.vsPlayer, '');
+  assert.strictEqual(solo.tradeoffs.Solo.badgeText, '🏆 TOP VALUE (VORP 5.0)');
+  assert.strictEqual(solo.tradeoffs.Solo.advice, 'Solo (C): Locks in dominant overall board value (5.0 VORP). Miss him now and he will not survive to Turn #5.');
+
+  // evaluatePlayerRow (via evaluateBoard): negative VORP is never raised, ADP delta and defaults
+  const board = GT.evaluateBoard([
+    { name: 'Neg', pos: ['D'], adp: 30, vorp: -4, rank: 1, dropoff: 2 },
+    { name: 'Cee', pos: ['C'], adp: 5, vorp: 8, rank: 2, dropoff: 6 },
+    { name: 'NoAdp', pos: ['G'], vorp: 6 }
+  ], { currentPick: 1, slot: 5, teams: 8 });
+  const byName = {};
+  board.allRows.forEach(function (x) { byName[x.name] = x; });
+  assert.strictEqual(byName.Neg.adjVorp, -4);
+  assert.strictEqual(byName.Neg.adpDelta, 29);
+  assert.strictEqual(byName.Cee.dropoff, 8, 'dynamic cliff overrides the static dropoff');
+  assert.strictEqual(byName.NoAdp.adp, null);
+  assert.strictEqual(byName.NoAdp.adpDelta, 0);
+  assert.strictEqual(byName.NoAdp.rank, 3);
+  assert.strictEqual(byName.NoAdp.posLabel, 'G');
+  console.log('✓ Characterization: Monte Carlo config, tradeoffs, and row evaluation edge branches');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

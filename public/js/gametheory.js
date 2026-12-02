@@ -294,6 +294,56 @@
     };
   }
 
+  // Only players who fill an open starter slot still matter when must-fill slots remain.
+  function applyMustFillCap(mult, posArray, mustFill) {
+    if (!mustFill) return mult;
+    var fillsOpen = posArray.some(function (g) { return mustFill.indexOf(g) !== -1; }) ||
+      (posArray.indexOf('C') !== -1 && mustFill.indexOf('F') !== -1);
+    return fillsOpen ? mult : Math.min(mult, 0.05);
+  }
+
+  // Dynamic cliff if available, else static dropoff.
+  function resolveRowDropoff(r, name, isDrafted, dynamicCliffs) {
+    if (!isDrafted && dynamicCliffs[name] !== undefined) return dynamicCliffs[name];
+    return r.dropoff !== undefined ? r.dropoff : 0;
+  }
+
+  function computeAdpDelta(adpNum, rank) {
+    return (adpNum < 900 && rank) ? (adpNum - rank) : 0;
+  }
+
+  // A discount only ever lowers value: scaling a negative VORP toward zero would reward it.
+  function discountVorp(rawVorp, mult) {
+    return rawVorp >= 0 ? rawVorp * mult : rawVorp;
+  }
+
+  function buildPlayerRowResult(r, index, v) {
+    return {
+      id: r.id !== undefined ? r.id : index,
+      name: v.name,
+      team: r.team || r.t || "",
+      pos: v.posArray,
+      posLabel: r.posLabel || v.posArray.join("/"),
+      age: r.age,
+      adp: v.adpNum < 900 ? v.adpNum : null,
+      adpDelta: v.adpDelta,
+      rawVorp: v.rawVorp,
+      adjVorp: v.adjVorp,
+      dropoff: v.drop,
+      cliffAlert: v.cliff,
+      survivalProb: v.surv,
+      action: v.action,
+      isDrafted: v.isDrafted,
+      isMine: v.isMine,
+      tier: r.tier || 1,
+      rank: r.rank || (index + 1),
+      isDiminished: v.mult < 1.0,
+      urgencyScore: v.urgencyScore,
+      fp: r.fp || 0,
+      fpg: r.fpg || 0
+    };
+  }
+
   /**
    * Evaluates a single player row against current draft context.
    */
@@ -311,54 +361,26 @@
 
     var surv = isDrafted ? 0 : pSurvive(targetTurn, adpNum, stdDev);
     var posArray = r.pos || r.p || [];
-    var mult = getDiminishingMultiplier(posArray, rosterCounts, rosterLimits);
-    if (mustFill) {
-      // Only players who fill an open starter slot still matter
-      var fillsOpen = posArray.some(function (g) { return mustFill.indexOf(g) !== -1; }) ||
-        (posArray.indexOf('C') !== -1 && mustFill.indexOf('F') !== -1);
-      if (!fillsOpen) mult = Math.min(mult, 0.05);
-    }
+    var mult = applyMustFillCap(getDiminishingMultiplier(posArray, rosterCounts, rosterLimits), posArray, mustFill);
     var rawVorp = r.vorp !== undefined ? r.vorp : (r.rawVorp || 0);
-    // A discount only ever lowers value: scaling a negative VORP toward zero would reward it
-    var adjVorp = rawVorp >= 0 ? rawVorp * mult : rawVorp;
+    var adjVorp = discountVorp(rawVorp, mult);
 
-    // Use dynamic cliff if available, else static dropoff
-    var drop = (!isDrafted && dynamicCliffs[name] !== undefined)
-      ? dynamicCliffs[name]
-      : (r.dropoff !== undefined ? r.dropoff : 0);
+    var drop = resolveRowDropoff(r, name, isDrafted, dynamicCliffs);
 
     var cliff = getCliffAlert(drop);
     var action = classifyAction(isDrafted, isMine, surv, drop);
-    var adpDelta = (adpNum < 900 && r.rank) ? (adpNum - r.rank) : 0;
+    var adpDelta = computeAdpDelta(adpNum, r.rank);
 
     // Continuous urgency score: Intrinsic Value * (1 + Urgency) + Cliff * Urgency
     var urgency = 1.0 - surv;
     var urgencyScore = adjVorp * (1.0 + 0.6 * urgency) + (drop * urgency * 0.4);
 
-    return {
-      id: r.id !== undefined ? r.id : index,
-      name: name,
-      team: r.team || r.t || "",
-      pos: posArray,
-      posLabel: r.posLabel || posArray.join("/"),
-      age: r.age,
-      adp: adpNum < 900 ? adpNum : null,
-      adpDelta: adpDelta,
-      rawVorp: rawVorp,
-      adjVorp: adjVorp,
-      dropoff: drop,
-      cliffAlert: cliff,
-      survivalProb: surv,
-      action: action,
-      isDrafted: isDrafted,
-      isMine: isMine,
-      tier: r.tier || 1,
-      rank: r.rank || (index + 1),
-      isDiminished: mult < 1.0,
-      urgencyScore: urgencyScore,
-      fp: r.fp || 0,
-      fpg: r.fpg || 0
-    };
+    return buildPlayerRowResult(r, index, {
+      name: name, posArray: posArray, adpNum: adpNum, adpDelta: adpDelta,
+      rawVorp: rawVorp, adjVorp: adjVorp, drop: drop, cliff: cliff, surv: surv,
+      action: action, isDrafted: isDrafted, isMine: isMine, mult: mult,
+      urgencyScore: urgencyScore
+    });
   }
 
   /**
@@ -665,22 +687,8 @@
     };
   }
 
-  /**
-   * Evaluates Game Theory Trade-Offs automatically across all available targets.
-   * Compares each candidate against the board's top VORP anchor (pTop) or the top challenger.
-   */
-  function computeTargetTradeoffs(availableRows, targetTurn, stdDev) {
-    if (!availableRows || !availableRows.length) return { tradeoffs: {}, pTop: null, pChallenger: null, bestGTCandidate: null, topNetGain: -999 };
-    stdDev = stdDev || 7.0;
-
-    var sorted = availableRows.slice().sort(function (a, b) {
-      return b.adjVorp - a.adjVorp;
-    });
-
-    var pTop = sorted[0];
-    if (!pTop) return { tradeoffs: {}, pTop: null, pChallenger: null, bestGTCandidate: null, topNetGain: -999 };
-
-    // Identify top cliff / urgency challenger among top 15
+  // Top cliff / urgency challenger among the top 15 by adjVorp (excluding pTop).
+  function findChallenger(sorted, pTop) {
     var pChallenger = null;
     var maxLoss = -1;
     var limit = Math.min(sorted.length, 15);
@@ -693,9 +701,119 @@
         pChallenger = p;
       }
     }
-    if (!pChallenger && sorted.length > 1) {
-      pChallenger = sorted[1];
+    if (!pChallenger && sorted.length > 1) pChallenger = sorted[1];
+    return pChallenger;
+  }
+
+  // EV / net gain of one candidate versus its reference player.
+  function evaluateTradeoffEv(cand, isTop, pTop, pChallenger, targetTurn, stdDev, availableRows) {
+    var refPlayer = isTop ? pChallenger : pTop;
+    var out = { refPlayer: refPlayer, netGain: 0, ev2: cand.adjVorp, cmp: null };
+    if (!refPlayer) return out;
+    out.cmp = comparePlayersGameTheory(pTop, isTop ? pChallenger : cand, null, null, targetTurn, stdDev, availableRows);
+    if (out.cmp) {
+      if (isTop) {
+        // Picking pTop gives evOption2; net gain over challenger is -cmp.deltaEV
+        out.ev2 = out.cmp.evOption2;
+        out.netGain = -out.cmp.deltaEV;
+      } else {
+        // Picking candidate gives evOption1; net gain over pTop is cmp.deltaEV
+        out.ev2 = out.cmp.evOption1;
+        out.netGain = out.cmp.deltaEV;
+      }
     }
+    return out;
+  }
+
+  // Badge for the board's top-VORP player.
+  function topPlayerBadge(cand, netGain, pTop, pChallenger, targetTurn, survPct, cliffText) {
+    if (pChallenger && netGain < -2.0) {
+      return {
+        badgeText: "🛡️ SAFE TO WAIT (" + survPct + " Surv)",
+        badgeClass: "badge-wait",
+        advice: pTop.name + " has " + survPct + " survival to Turn #" + targetTurn + " with a small " + cliffText +
+          " cliff. Prioritizing " + pChallenger.name + " locks in their +" + pChallenger.dropoff.toFixed(1) +
+          " cliff with +" + Math.abs(netGain).toFixed(1) + " net EV gain."
+      };
+    }
+    return {
+      badgeText: "🏆 TOP VALUE (VORP " + cand.adjVorp.toFixed(1) + ")",
+      badgeClass: "badge-gt-winner",
+      advice: "Locks in dominant overall board value (" + cand.adjVorp.toFixed(1) + " VORP). Miss him now and he will not survive to Turn #" + targetTurn + "."
+    };
+  }
+
+  // Badge for a non-top candidate by action / survival.
+  function otherPlayerBadge(cand, targetTurn, survPct, cliffText) {
+    if (cand.action === "MUST REACH (Cliff)") {
+      return {
+        badgeText: "🚨 MUST REACH (" + cliffText + " Cliff)",
+        badgeClass: "badge-must-reach",
+        advice: "Critical cliff: only " + survPct + " survival to Turn #" + targetTurn + " with a " + cliffText +
+          " dropoff. Passing forfeits irreplaceable tier value at " + cand.posLabel + "."
+      };
+    }
+    if (cand.action === "NOW OR NEVER") {
+      return {
+        badgeText: "⚡ NOW OR NEVER",
+        badgeClass: "badge-now-or-never",
+        advice: "High snipe risk: only " + survPct + " survival to Turn #" + targetTurn + ". Draft now if prioritizing " + cand.posLabel + " before opponents strike."
+      };
+    }
+    if (cand.survivalProb > 0.65) {
+      return {
+        badgeText: "🛡️ SAFE SLEEPER (" + survPct + " Surv)",
+        badgeClass: "badge-wait",
+        advice: "High survival (" + survPct + " to Turn #" + targetTurn + "). Let fall to your next turn; drafting now forfeits urgent cliff value."
+      };
+    }
+    return {
+      badgeText: "🎯 SOLID TARGET (" + cand.adjVorp.toFixed(1) + " VORP)",
+      badgeClass: "badge-target",
+      advice: "Steady " + cand.adjVorp.toFixed(1) + " VORP at " + cand.posLabel + ". Moderate survival (" + survPct + ") to Turn #" + targetTurn + "."
+    };
+  }
+
+  // Plain-English advice & badge for one candidate.
+  function buildTradeoffBadge(cand, isTop, netGain, pTop, pChallenger, targetTurn) {
+    var survPct = (cand.survivalProb * 100).toFixed(0) + "%";
+    var cliffText = cand.dropoff > 0 ? ("+" + cand.dropoff.toFixed(1)) : "0.0";
+    var badge;
+    if (!isTop && netGain >= 2.0) {
+      badge = {
+        badgeText: "🏆 GT WINNER (+" + netGain.toFixed(1) + " EV)",
+        badgeClass: "badge-gt-winner",
+        advice: "Locks in " + cliffText + " " + cand.posLabel + " cliff. " + pTop.name +
+          " (" + (pTop.survivalProb * 100).toFixed(0) + "% surv) is likely to slide to Turn #" + targetTurn +
+          " (+" + netGain.toFixed(1) + " net EV advantage over drafting " + pTop.name + " now)."
+      };
+    } else if (isTop) {
+      badge = topPlayerBadge(cand, netGain, pTop, pChallenger, targetTurn, survPct, cliffText);
+    } else {
+      badge = otherPlayerBadge(cand, targetTurn, survPct, cliffText);
+    }
+    // Always say who the advice is about (the banner shows it without the row)
+    if (badge.advice.indexOf(cand.name) !== 0) {
+      badge.advice = cand.name + " (" + cand.posLabel + "): " + badge.advice;
+    }
+    return badge;
+  }
+
+  /**
+   * Evaluates Game Theory Trade-Offs automatically across all available targets.
+   * Compares each candidate against the board's top VORP anchor (pTop) or the top challenger.
+   */
+  function computeTargetTradeoffs(availableRows, targetTurn, stdDev) {
+    var empty = { tradeoffs: {}, pTop: null, pChallenger: null, bestGTCandidate: null, topNetGain: -999 };
+    if (!availableRows || !availableRows.length) return empty;
+    stdDev = stdDev || 7.0;
+
+    var sorted = availableRows.slice().sort(function (a, b) {
+      return b.adjVorp - a.adjVorp;
+    });
+    var pTop = sorted[0];
+    if (!pTop) return empty;
+    var pChallenger = findChallenger(sorted, pTop);
 
     var tradeoffs = {};
     var topNetGain = -999;
@@ -704,96 +822,24 @@
     for (var j = 0; j < availableRows.length; j++) {
       var cand = availableRows[j];
       var isTop = (cand.name === pTop.name);
-      var refPlayer = isTop ? pChallenger : pTop;
-
-      var netGain = 0;
-      var ev2 = cand.adjVorp;
-      var cmp = null;
-
-      if (refPlayer) {
-        var cmpPlayerA = isTop ? pTop : pTop;
-        var cmpPlayerB = isTop ? pChallenger : cand;
-        cmp = comparePlayersGameTheory(cmpPlayerA, cmpPlayerB, null, null, targetTurn, stdDev, availableRows);
-
-        if (cmp) {
-          if (isTop) {
-            // Picking pTop gives evOption2; net gain over challenger is -cmp.deltaEV
-            ev2 = cmp.evOption2;
-            netGain = -cmp.deltaEV;
-          } else {
-            // Picking candidate gives evOption1; net gain over pTop is cmp.deltaEV
-            ev2 = cmp.evOption1;
-            netGain = cmp.deltaEV;
-          }
-        }
-      }
-
-      if (!isTop && netGain > topNetGain) {
-        topNetGain = netGain;
+      var ev = evaluateTradeoffEv(cand, isTop, pTop, pChallenger, targetTurn, stdDev, availableRows);
+      if (!isTop && ev.netGain > topNetGain) {
+        topNetGain = ev.netGain;
         bestGTCandidate = cand;
       }
-
-      // Format plain-English advice & badge
-      var badgeText = "";
-      var badgeClass = "";
-      var advice = "";
-
-      var survPct = (cand.survivalProb * 100).toFixed(0) + "%";
-      var cliffText = cand.dropoff > 0 ? ("+" + cand.dropoff.toFixed(1)) : "0.0";
-
-      if (!isTop && netGain >= 2.0) {
-        badgeText = "🏆 GT WINNER (+" + netGain.toFixed(1) + " EV)";
-        badgeClass = "badge-gt-winner";
-        advice = "Locks in " + cliffText + " " + cand.posLabel + " cliff. " + pTop.name +
-          " (" + (pTop.survivalProb * 100).toFixed(0) + "% surv) is likely to slide to Turn #" + targetTurn +
-          " (+" + netGain.toFixed(1) + " net EV advantage over drafting " + pTop.name + " now).";
-      } else if (isTop) {
-        if (pChallenger && netGain < -2.0) {
-          badgeText = "🛡️ SAFE TO WAIT (" + survPct + " Surv)";
-          badgeClass = "badge-wait";
-          advice = pTop.name + " has " + survPct + " survival to Turn #" + targetTurn + " with a small " + cliffText +
-            " cliff. Prioritizing " + pChallenger.name + " locks in their +" + pChallenger.dropoff.toFixed(1) +
-            " cliff with +" + Math.abs(netGain).toFixed(1) + " net EV gain.";
-        } else {
-          badgeText = "🏆 TOP VALUE (VORP " + cand.adjVorp.toFixed(1) + ")";
-          badgeClass = "badge-gt-winner";
-          advice = "Locks in dominant overall board value (" + cand.adjVorp.toFixed(1) + " VORP). Miss him now and he will not survive to Turn #" + targetTurn + ".";
-        }
-      } else if (cand.action === "MUST REACH (Cliff)") {
-        badgeText = "🚨 MUST REACH (" + cliffText + " Cliff)";
-        badgeClass = "badge-must-reach";
-        advice = "Critical cliff: only " + survPct + " survival to Turn #" + targetTurn + " with a " + cliffText +
-          " dropoff. Passing forfeits irreplaceable tier value at " + cand.posLabel + ".";
-      } else if (cand.action === "NOW OR NEVER") {
-        badgeText = "⚡ NOW OR NEVER";
-        badgeClass = "badge-now-or-never";
-        advice = "High snipe risk: only " + survPct + " survival to Turn #" + targetTurn + ". Draft now if prioritizing " + cand.posLabel + " before opponents strike.";
-      } else if (cand.survivalProb > 0.65) {
-        badgeText = "🛡️ SAFE SLEEPER (" + survPct + " Surv)";
-        badgeClass = "badge-wait";
-        advice = "High survival (" + survPct + " to Turn #" + targetTurn + "). Let fall to your next turn; drafting now forfeits urgent cliff value.";
-      } else {
-        badgeText = "🎯 SOLID TARGET (" + cand.adjVorp.toFixed(1) + " VORP)";
-        badgeClass = "badge-target";
-        advice = "Steady " + cand.adjVorp.toFixed(1) + " VORP at " + cand.posLabel + ". Moderate survival (" + survPct + ") to Turn #" + targetTurn + ".";
-      }
-
-      // Always say who the advice is about (the banner shows it without the row)
-      if (advice.indexOf(cand.name) !== 0) {
-        advice = cand.name + " (" + cand.posLabel + "): " + advice;
-      }
-
+      var badge = buildTradeoffBadge(cand, isTop, ev.netGain, pTop, pChallenger, targetTurn);
+      var ref = ev.refPlayer;
       tradeoffs[cand.name] = {
         name: cand.name,
-        ev2: ev2,
-        netGain: netGain,
-        vsPlayer: refPlayer ? refPlayer.name : "",
-        vsPos: refPlayer ? refPlayer.posLabel : "",
-        vsSurv: refPlayer ? refPlayer.survivalProb : 0,
-        badgeText: badgeText,
-        badgeClass: badgeClass,
-        advice: advice,
-        cmp: cmp
+        ev2: ev.ev2,
+        netGain: ev.netGain,
+        vsPlayer: ref ? ref.name : "",
+        vsPos: ref ? ref.posLabel : "",
+        vsSurv: ref ? ref.survivalProb : 0,
+        badgeText: badge.badgeText,
+        badgeClass: badge.badgeClass,
+        advice: badge.advice,
+        cmp: ev.cmp
       };
     }
 
@@ -1117,29 +1163,48 @@
    *   targets: [{ name, id, adp, drafted, roundSurvival: { [round]: prob|null } }] }
    */
   // Config normalization for runMonteCarlo (pure; no RNG consumed here).
+  // Table of integer fields: { default, min } applied after parseInt (NaN/0 -> default).
+  var MC_INT_FIELDS = {
+    teams: { def: 8, min: -Infinity },
+    slot: { def: 1, min: -Infinity },
+    rounds: { def: 10, min: -Infinity },
+    simulations: { def: 500, min: 1 },
+    currentPick: { def: 1, min: -Infinity }
+  };
+
+  function clampMcInt(field, raw) {
+    var spec = MC_INT_FIELDS[field];
+    return Math.max(spec.min, parseInt(raw, 10) || spec.def);
+  }
+
+  // First truthy value among candidates, else the last one (mirrors an `||` chain).
+  function firstTruthy(list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i]) return list[i];
+    }
+    return list[list.length - 1];
+  }
+
+  function resolveMcNoise(cfg, options) {
+    var noiseStd = parseFloat(firstTruthy([cfg.noiseStd, options.noiseStd, cfg.stdDev, options.stdDev]));
+    return (isNaN(noiseStd) || noiseStd <= 0) ? 7.0 : noiseStd;
+  }
+
   function normalizeMonteCarloConfig(draftOrder, rounds, simulations, options) {
     options = options || {};
     var cfg = (draftOrder && typeof draftOrder === "object") ? draftOrder : {};
-    var teams = parseInt(cfg.teams || draftOrder, 10) || 8;
-    var slot = parseInt(cfg.slot || options.slot, 10) || 1;
-    rounds = parseInt(rounds, 10) || 10;
-    simulations = Math.max(1, parseInt(simulations, 10) || 500);
-    var currentPick = parseInt(cfg.currentPick || options.currentPick, 10) || 1;
-    var noiseStd = parseFloat(
-      (cfg.noiseStd !== undefined ? cfg.noiseStd : undefined) ||
-      (options.noiseStd !== undefined ? options.noiseStd : undefined) ||
-      (cfg.stdDev !== undefined ? cfg.stdDev : undefined) ||
-      (options.stdDev !== undefined ? options.stdDev : undefined)
-    );
-    if (isNaN(noiseStd) || noiseStd <= 0) noiseStd = 7.0;
-    var draftedSet = cfg.drafted || options.drafted || {};
-    var mineSet = cfg.mine || options.mine || {};
     var seed = (cfg.seed !== undefined) ? cfg.seed : options.seed;
     var rng = (seed !== undefined && seed !== null) ? mulberry32(seed) : Math.random;
     return {
-      teams: teams, slot: slot, rounds: rounds, simulations: simulations,
-      currentPick: currentPick, noiseStd: noiseStd,
-      draftedSet: draftedSet, mineSet: mineSet, seed: seed, rng: rng
+      teams: clampMcInt("teams", cfg.teams || draftOrder),
+      slot: clampMcInt("slot", cfg.slot || options.slot),
+      rounds: clampMcInt("rounds", rounds),
+      simulations: clampMcInt("simulations", simulations),
+      currentPick: clampMcInt("currentPick", cfg.currentPick || options.currentPick),
+      noiseStd: resolveMcNoise(cfg, options),
+      draftedSet: cfg.drafted || options.drafted || {},
+      mineSet: cfg.mine || options.mine || {},
+      seed: seed, rng: rng
     };
   }
 
