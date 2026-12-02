@@ -109,7 +109,7 @@ async function record(file, opts = {}) {
   return e;
 }
 
-module.exports = { run, record, isDrift, trimBody };
+module.exports = { run, record, isDrift };
 
 if (require.main === module) {
   const i = process.argv.indexOf('--record');
