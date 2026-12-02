@@ -146,8 +146,9 @@ chrome.runtime.onStartup.addListener(() => {
   checkHealth();
 });
 
-// Periodic health-check every 5 seconds
-setInterval(checkHealth, 5000);
+// Periodic health-check every 5 seconds. checkHealth() only calls the server while an ESPN or
+// Yahoo draft tab is open, so the tick is a cheap no-op otherwise. Handle kept so it can be stopped.
+const healthCheckInterval = setInterval(checkHealth, 5000);
 checkHealth();
 
 // Message interface for popup and content scripts
