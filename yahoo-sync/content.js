@@ -838,7 +838,9 @@
     const targetTab = histTab || boardTab;
     if (targetTab && playersTab) {
       targetTab.click();
-      setTimeout(() => {
+      if (window.__copilotTabRescanTimer) clearTimeout(window.__copilotTabRescanTimer);
+      window.__copilotTabRescanTimer = setTimeout(() => {
+        window.__copilotTabRescanTimer = null;
         const foundFromTab = [].concat(scanNotificationToasts(roomPlayers), scanBoardAndHistory(roomPlayers));
         playersTab.click();
         const totalNew = initialFound.length + foundFromTab.length;

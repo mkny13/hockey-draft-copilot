@@ -110,6 +110,10 @@ function makeWindow(html) {
       origClearTimeout(w.__copilotWsReconnectTimer);
       w.__copilotWsReconnectTimer = null;
     }
+    if (w.__copilotTabRescanTimer) {
+      origClearTimeout(w.__copilotTabRescanTimer);
+      w.__copilotTabRescanTimer = null;
+    }
     if (w.__copilotScanTimer) {
       origClearTimeout(w.__copilotScanTimer);
       w.__copilotScanTimer = null;
@@ -460,6 +464,33 @@ const names = (w) => w.__posts.map((p) => p.name);
     assert.strictEqual(warnRow.textContent, '', 'Integrity text is cleared when ok is true');
     w.close();
     console.log('✓ Extension: HUD integrity warning row renders issues and clears when integrity is ok');
+  }
+
+  // 6d2. Tab-switch rescan timer is exposed and does not stack on back-to-back Deep Scans
+  {
+    const html = `
+      <div id="app">
+        <button id="tab-hist">Pick History</button>
+        <button id="tab-players">Players</button>
+      </div>
+    `;
+    const w = runExtension(html);
+    await waitFor(() => w.document.getElementById('copilot-btn-history'));
+    let playersClicks = 0;
+    w.document.getElementById('tab-players').addEventListener('click', () => { playersClicks++; });
+    const btn = w.document.getElementById('copilot-btn-history');
+    btn.click();
+    const first = w.__copilotTabRescanTimer;
+    assert(first, 'window.__copilotTabRescanTimer is exposed while a tab rescan is pending');
+    btn.click();
+    const second = w.__copilotTabRescanTimer;
+    assert(second && second !== first, 'A second scan replaces the pending timer handle');
+    await waitFor(() => playersClicks >= 1, { message: 'rescan fired' });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.strictEqual(playersClicks, 1, 'Only one rescan fires: the first timer was cleared before rescheduling');
+    assert.strictEqual(w.__copilotTabRescanTimer, null, 'Handle is cleared once the rescan has run');
+    w.close();
+    console.log('✓ Extension: tab-switch rescan timer is exposed and never stacks');
   }
 
   // 6e. Deep Scan reconciles: compares room players against last INIT_STATE pickHistory and reports missing players in HUD status line
