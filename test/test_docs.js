@@ -492,4 +492,25 @@ for (const dir of packageDirs) {
 }
 console.log('✓ Dependabot npm entries cover every package.json directory');
 
+// 8. Every gametheory.js function named in the AGENTS.md code map is an exported key of the module,
+// and the module is isomorphic (CommonJS export plus window.GameTheory).
+const gtBullet = agentsMd.split('\n').find((l) => l.startsWith('- `public/js/gametheory.js`'));
+assert(gtBullet, 'AGENTS.md code map must have a public/js/gametheory.js bullet');
+const documentedGtFns = ['computeTargetTradeoffs', 'getTopMatchup', 'findNextAlt', 'comparePlayersGameTheory'];
+const GameTheoryModule = require(path.join(repoRoot, 'public', 'js', 'gametheory.js'));
+for (const fn of documentedGtFns) {
+  assert(gtBullet.includes('`' + fn + '`'), `AGENTS.md code map no longer names ${fn}`);
+}
+for (const [, fn] of gtBullet.matchAll(/`([A-Za-z]+)`/g)) {
+  if (/^[a-z][A-Za-z]+$/.test(fn) && fn !== 'require') {
+    assert.strictEqual(typeof GameTheoryModule[fn], 'function', `AGENTS.md names gametheory.js function ${fn}, which is not exported`);
+  }
+}
+for (const fn of ['gradeDraft', 'runMonteCarlo']) {
+  assert.strictEqual(typeof GameTheoryModule[fn], 'function', `gametheory.js must export ${fn} (post-draft grader / Monte Carlo)`);
+}
+assert(/window\.GameTheory|root\.GameTheory/.test(fs.readFileSync(path.join(repoRoot, 'public', 'js', 'gametheory.js'), 'utf8')),
+  'gametheory.js must attach to window.GameTheory');
+console.log('✓ AGENTS.md code-map gametheory.js functions are exported');
+
 console.log('ALL DOCS TESTS PASSED!');
