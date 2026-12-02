@@ -953,6 +953,29 @@ function makeAppWindow(customPlayers, customState, customReport, customFetchResp
     console.log('✓ renderSidebar resolves picks through name Map and preserves total VORP with absent picks skipped');
   }
 
+  // 17. Shortlist card structure: rank, badge class, risk pill, and draft buttons
+  {
+    const w = makeAppWindow();
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+    const doc = w.document;
+    const container = doc.getElementById('shortlist-container');
+    await waitFor(() => container?.querySelectorAll('.shortlist-card').length > 0, { message: 'shortlist cards rendered' });
+    const cards = container.querySelectorAll('.shortlist-card');
+    assert.strictEqual(cards[0].querySelector('.card-rank').textContent, '#1', 'first card is ranked #1');
+    assert(cards[0].querySelector('.card-name').textContent.length > 0, 'card shows the player name');
+    assert(cards[0].querySelector('.badge'), 'card has an action badge');
+    assert(/GONE BY PICK|HIGH SNIPE RISK|IN PLAY|SAFE SLEEPER/.test(cards[0].textContent), 'card has a risk pill');
+    assert(cards[0].querySelector('.btn-card-draft') && cards[0].querySelector('.btn-card-taken'), 'card has draft buttons');
+    assert.strictEqual(
+      doc.getElementById('shortlist-count').textContent,
+      cards.length + ' prioritized targets',
+      'shortlist count label matches card count'
+    );
+    w.close();
+    console.log('✓ renderShortlist builds cards with rank, badge, risk pill, and draft buttons');
+  }
+
   // Rejected requests are shown, and stale/restarted state is ordered by revision + bootId
   {
     const base = {

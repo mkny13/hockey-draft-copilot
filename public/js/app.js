@@ -631,66 +631,61 @@
     }, "Could not remove pick");
   }
 
-  function renderShortlist() {
-    var list = state.evalResult.shortlist;
-    var targetTurn = state.evalResult.targetTurn;
-    shortlistContainer.innerHTML = "";
-    document.getElementById("shortlist-count").textContent = list.length + " prioritized targets";
+  var SHORTLIST_BADGE_CLASSES = {
+    "MUST REACH (Cliff)": "badge-must-reach",
+    "NOW OR NEVER": "badge-now-or-never",
+    "WAIT (ADP Safe)": "badge-wait"
+  };
 
-    if (!list.length) {
-      var emptyMsg = state.evalResult.rosterComplete
-        ? "Your roster is complete — no more picks needed."
-        : "All top targets drafted.";
-      shortlistContainer.innerHTML = "<div style='color:var(--text-muted); font-size:12px; padding:8px;'>" + emptyMsg + "</div>";
-      return;
+  // Human-readable reach risk pill
+  function buildRiskBadge(p, targetTurn) {
+    var survPct = (p.survivalProb * 100).toFixed(0) + "%";
+    if (p.survivalProb < 0.25) {
+      return `<span style="color:#ff7b72; background:rgba(248,81,73,0.15); border:1px solid rgba(248,81,73,0.4); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Only ${survPct} chance this player survives to your next turn (#${targetTurn})">🔥 GONE BY PICK #${targetTurn} (${survPct})</span>`;
     }
+    if (p.survivalProb < 0.50) {
+      return `<span style="color:#ffa657; background:rgba(240,136,62,0.15); border:1px solid rgba(240,136,62,0.4); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="High snipe risk (${survPct} survival to Pick #${targetTurn})">⚠️ HIGH SNIPE RISK (${survPct})</span>`;
+    }
+    if (p.survivalProb < 0.75) {
+      return `<span style="color:#79c0ff; background:rgba(88,166,255,0.12); border:1px solid rgba(88,166,255,0.3); font-size:10px; font-weight:600; padding:2px 6px; border-radius:4px;" title="Moderate survival: ${survPct} to Pick #${targetTurn}">🎲 IN PLAY (${survPct})</span>`;
+    }
+    return `<span style="color:#7ee787; background:rgba(63,185,80,0.15); border:1px solid rgba(63,185,80,0.4); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Safe sleeper: ${survPct} chance to reach Pick #${targetTurn}">🛡️ SAFE SLEEPER (${survPct})</span>`;
+  }
 
-    for (var i = 0; i < list.length; i++) {
-      var p = list[i];
-      var card = document.createElement("div");
-      card.className = "shortlist-card";
+  function buildGtEdgePill(p, gt, targetTurn) {
+    if (gt && gt.netGain >= 2.0) {
+      return `<span class="badge badge-gt-winner" title="Game theory 2-round expected value edge over taking ${escapeHtml(gt.vsPlayer)}">⚡ +${gt.netGain.toFixed(1)} EV</span>`;
+    }
+    if (gt && gt.netGain <= -10.0 && p.survivalProb > 0.50) {
+      return `<span class="badge badge-wait" title="Can safely fall to Turn #${targetTurn}">🛡️ SAFE TO WAIT</span>`;
+    }
+    return "";
+  }
 
-      var badgeClass = "badge-target";
-      if (p.action === "MUST REACH (Cliff)") badgeClass = "badge-must-reach";
-      else if (p.action === "NOW OR NEVER") badgeClass = "badge-now-or-never";
-      else if (p.action === "WAIT (ADP Safe)") badgeClass = "badge-wait";
-
-      var survPct = (p.survivalProb * 100).toFixed(0) + "%";
-      var cliffText = p.dropoff > 0 ? "+" + p.dropoff.toFixed(1) : "-";
-
-      // Human-readable reach risk pill
-      var riskBadge = "";
-      if (p.survivalProb < 0.25) {
-        riskBadge = `<span style="color:#ff7b72; background:rgba(248,81,73,0.15); border:1px solid rgba(248,81,73,0.4); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Only ${survPct} chance this player survives to your next turn (#${targetTurn})">🔥 GONE BY PICK #${targetTurn} (${survPct})</span>`;
-      } else if (p.survivalProb < 0.50) {
-        riskBadge = `<span style="color:#ffa657; background:rgba(240,136,62,0.15); border:1px solid rgba(240,136,62,0.4); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="High snipe risk (${survPct} survival to Pick #${targetTurn})">⚠️ HIGH SNIPE RISK (${survPct})</span>`;
-      } else if (p.survivalProb < 0.75) {
-        riskBadge = `<span style="color:#79c0ff; background:rgba(88,166,255,0.12); border:1px solid rgba(88,166,255,0.3); font-size:10px; font-weight:600; padding:2px 6px; border-radius:4px;" title="Moderate survival: ${survPct} to Pick #${targetTurn}">🎲 IN PLAY (${survPct})</span>`;
-      } else {
-        riskBadge = `<span style="color:#7ee787; background:rgba(63,185,80,0.15); border:1px solid rgba(63,185,80,0.4); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Safe sleeper: ${survPct} chance to reach Pick #${targetTurn}">🛡️ SAFE SLEEPER (${survPct})</span>`;
-      }
-
-      var gt = p.gtTradeoff;
-      var evText = (gt && gt.ev2) ? gt.ev2.toFixed(1) : "-";
-      var gtEdgePill = "";
-      if (gt && gt.netGain >= 2.0) {
-        gtEdgePill = `<span class="badge badge-gt-winner" title="Game theory 2-round expected value edge over taking ${escapeHtml(gt.vsPlayer)}">⚡ +${gt.netGain.toFixed(1)} EV</span>`;
-      } else if (gt && gt.netGain <= -10.0 && p.survivalProb > 0.50) {
-        gtEdgePill = `<span class="badge badge-wait" title="Can safely fall to Turn #${targetTurn}">🛡️ SAFE TO WAIT</span>`;
-      }
-
-      var adviceRow = "";
-      if (gt && (gt.advice || gt.reason)) {
-        adviceRow = `
+  function buildGtAdviceRow(gt) {
+    if (!(gt && (gt.advice || gt.reason))) return "";
+    return `
           <div class="card-gt-row">
             <span class="gt-icon">💡</span>
             <span style="flex:1;">${escapeHtml(gt.advice || gt.reason)}</span>
           </div>
         `;
-      }
+  }
 
-      card.innerHTML = `
-        <div class="card-rank">#${i + 1}</div>
+  function buildShortlistCard(p, index, targetTurn) {
+    var card = document.createElement("div");
+    card.className = "shortlist-card";
+
+    var badgeClass = SHORTLIST_BADGE_CLASSES[p.action] || "badge-target";
+    var cliffText = p.dropoff > 0 ? "+" + p.dropoff.toFixed(1) : "-";
+    var riskBadge = buildRiskBadge(p, targetTurn);
+    var gt = p.gtTradeoff;
+    var evText = (gt && gt.ev2) ? gt.ev2.toFixed(1) : "-";
+    var gtEdgePill = buildGtEdgePill(p, gt, targetTurn);
+    var adviceRow = buildGtAdviceRow(gt);
+
+    card.innerHTML = `
+        <div class="card-rank">#${index + 1}</div>
         <div class="card-info" style="flex: 1;">
           <div class="card-name-row" style="flex-wrap: wrap; gap: 6px; align-items:center;">
             <span class="card-name" style="font-size:14px; font-weight:700;">${escapeHtml(p.name)}</span>
@@ -723,18 +718,33 @@
         </div>
       `;
 
-      (function (player) {
-        card.querySelector(".btn-card-draft").onclick = function (e) {
-          e.stopPropagation();
-          draftPlayer(player, true);
-        };
-        card.querySelector(".btn-card-taken").onclick = function (e) {
-          e.stopPropagation();
-          draftPlayer(player, false);
-        };
-      })(p);
+    card.querySelector(".btn-card-draft").onclick = function (e) {
+      e.stopPropagation();
+      draftPlayer(p, true);
+    };
+    card.querySelector(".btn-card-taken").onclick = function (e) {
+      e.stopPropagation();
+      draftPlayer(p, false);
+    };
+    return card;
+  }
 
-      shortlistContainer.appendChild(card);
+  function renderShortlist() {
+    var list = state.evalResult.shortlist;
+    var targetTurn = state.evalResult.targetTurn;
+    shortlistContainer.innerHTML = "";
+    document.getElementById("shortlist-count").textContent = list.length + " prioritized targets";
+
+    if (!list.length) {
+      var emptyMsg = state.evalResult.rosterComplete
+        ? "Your roster is complete — no more picks needed."
+        : "All top targets drafted.";
+      shortlistContainer.innerHTML = "<div style='color:var(--text-muted); font-size:12px; padding:8px;'>" + emptyMsg + "</div>";
+      return;
+    }
+
+    for (var i = 0; i < list.length; i++) {
+      shortlistContainer.appendChild(buildShortlistCard(list[i], i, targetTurn));
     }
   }
 
@@ -855,52 +865,69 @@
     "WAIT (ADP Safe)": "badge-wait"
   };
 
-  function renderBoardTable() {
-    var rows = (state.evalResult && state.evalResult.allRows) || [];
-    tableTbody.innerHTML = "";
+  function rowPassesFilters(p, filter, q, hideDrafted) {
+    if (hideDrafted && p.isDrafted) return false;
+    if (filter !== "ALL" && (!p.pos || p.pos.indexOf(filter) === -1)) return false;
+    if (q && !p.name.toLowerCase().includes(q) && !p.team.toLowerCase().includes(q)) return false;
+    return true;
+  }
 
-    var filter = state.posFilter;
-    var q = state.searchQuery.toLowerCase().trim();
-    var hideDrafted = state.hideDrafted;
+  function boardRowBadgeClass(p) {
+    if (p.isMine) return "badge-myteam";
+    if (p.isDrafted) return "badge-drafted";
+    return ACTION_BADGE_CLASSES[p.action] || "badge-target";
+  }
 
-    var displayedCount = 0;
-    var fragment = document.createDocumentFragment();
+  function boardRowActionHtml(p) {
+    if (!p.isDrafted) return ACTION_BUTTONS_HTML;
+    return p.isMine ? ACTION_MYTEAM_HTML : ACTION_TAKEN_HTML;
+  }
 
-    for (var i = 0; i < rows.length; i++) {
-      var p = rows[i];
+  function boardAdpDeltaText(d) {
+    if (d > 0) return "+" + d.toFixed(1);
+    return d < 0 ? d.toFixed(1) : "-";
+  }
 
-      if (hideDrafted && p.isDrafted) continue;
+  function attachBoardRowHandlers(tr, player) {
+    var btnMine = tr.querySelector(".btn-tbl-mine");
+    if (btnMine) {
+      btnMine.onclick = function (e) {
+        e.stopPropagation();
+        draftPlayer(player, true);
+      };
+    }
+    var btnDraft = tr.querySelector(".btn-tbl-draft");
+    if (btnDraft) {
+      btnDraft.onclick = function (e) {
+        e.stopPropagation();
+        draftPlayer(player, false);
+      };
+    }
 
-      if (filter !== "ALL") {
-        if (!p.pos || p.pos.indexOf(filter) === -1) continue;
-      }
+    tr.onclick = function (e) {
+      if (e.target.closest("button")) return;
+      if (e.detail > 1) return;
+      draftPlayer(player, false);
+    };
+    tr.ondblclick = function (e) {
+      if (e.target.closest("button")) return;
+      draftPlayer(player, true);
+    };
+  }
 
-      if (q) {
-        var nameMatch = p.name.toLowerCase().includes(q);
-        var teamMatch = p.team.toLowerCase().includes(q);
-        if (!nameMatch && !teamMatch) continue;
-      }
+  function buildBoardRow(p, i) {
+    var tr = document.createElement("tr");
+    tr.setAttribute("data-name", p.name);
+    if (p.isMine) tr.className = "is-myteam";
+    else if (p.isDrafted) tr.className = "is-drafted";
 
-      displayedCount++;
+    var badgeClass = boardRowBadgeClass(p);
+    var survText = p.isDrafted ? "-" : (p.survivalProb * 100).toFixed(0) + "%";
+    var cliffText = p.dropoff > 0 ? "+" + p.dropoff.toFixed(1) : "-";
+    var deltaText = boardAdpDeltaText(p.adpDelta);
+    var fpVal = p.fp ? p.fp.toFixed(1) : "-";
 
-      var tr = document.createElement("tr");
-      tr.setAttribute("data-name", p.name);
-      if (p.isMine) tr.className = "is-myteam";
-      else if (p.isDrafted) tr.className = "is-drafted";
-
-      var badgeClass = p.isMine
-        ? "badge-myteam"
-        : (p.isDrafted
-          ? "badge-drafted"
-          : (ACTION_BADGE_CLASSES[p.action] || "badge-target"));
-
-      var survText = p.isDrafted ? "-" : (p.survivalProb * 100).toFixed(0) + "%";
-      var cliffText = p.dropoff > 0 ? "+" + p.dropoff.toFixed(1) : "-";
-      var deltaText = p.adpDelta > 0 ? "+" + p.adpDelta.toFixed(1) : (p.adpDelta < 0 ? p.adpDelta.toFixed(1) : "-");
-
-      var fpVal = p.fp ? p.fp.toFixed(1) : "-";
-
-      tr.innerHTML = `
+    tr.innerHTML = `
         <td style="color:var(--text-dim);">${p.rank || (i + 1)}</td>
         <td style="font-weight:600;">
           ${escapeHtml(p.name)} <span style="font-size:11px; color:var(--text-muted); font-weight:normal;">${escapeHtml(p.team)}</span>
@@ -915,38 +942,29 @@
         <td class="num" style="color:${p.adpDelta >= 20 ? 'var(--green)' : 'var(--text-muted)'};">${deltaText}</td>
         <td class="num" style="color:var(--text-dim);">${fpVal}</td>
         <td style="text-align:center;">
-          ${!p.isDrafted ? ACTION_BUTTONS_HTML : (p.isMine ? ACTION_MYTEAM_HTML : ACTION_TAKEN_HTML)}
+          ${boardRowActionHtml(p)}
         </td>
       `;
 
-      (function (player) {
-        var btnMine = tr.querySelector(".btn-tbl-mine");
-        if (btnMine) {
-          btnMine.onclick = function (e) {
-            e.stopPropagation();
-            draftPlayer(player, true);
-          };
-        }
-        var btnDraft = tr.querySelector(".btn-tbl-draft");
-        if (btnDraft) {
-          btnDraft.onclick = function (e) {
-            e.stopPropagation();
-            draftPlayer(player, false);
-          };
-        }
+    attachBoardRowHandlers(tr, p);
+    return tr;
+  }
 
-        tr.onclick = function (e) {
-          if (e.target.closest("button")) return;
-          if (e.detail > 1) return;
-          draftPlayer(player, false);
-        };
-        tr.ondblclick = function (e) {
-          if (e.target.closest("button")) return;
-          draftPlayer(player, true);
-        };
-      })(p);
+  function renderBoardTable() {
+    var rows = (state.evalResult && state.evalResult.allRows) || [];
+    tableTbody.innerHTML = "";
 
-      fragment.appendChild(tr);
+    var filter = state.posFilter;
+    var q = state.searchQuery.toLowerCase().trim();
+    var hideDrafted = state.hideDrafted;
+
+    var displayedCount = 0;
+    var fragment = document.createDocumentFragment();
+
+    for (var i = 0; i < rows.length; i++) {
+      if (!rowPassesFilters(rows[i], filter, q, hideDrafted)) continue;
+      displayedCount++;
+      fragment.appendChild(buildBoardRow(rows[i], i));
     }
 
     tableTbody.appendChild(fragment);
@@ -957,77 +975,60 @@
     window.renderBoardTable = renderBoardTable;
   }
 
-  function renderSidebar(rosterCounts) {
-    var limits = state.rosterLimits;
-    var posList = ["c", "f", "d", "g"];
-    var totalDrafted = 0;
-    var totalVorp = 0;
+  function renderPositionCard(p, rosterCounts, limits, flexUsed, flexTotal) {
+    var upper = p.toUpperCase();
+    var count = rosterCounts[upper] || 0;
+    var limit = limits[upper] || 4;
+    var card = document.getElementById("card-pos-" + p);
+    var countSpan = document.getElementById("count-" + p);
+    var warnDiv = document.getElementById("warn-" + p);
 
-    var flexTotal = limits.FLEX || 0;
-    var flexUsed = GameTheory.getFlexUsed(rosterCounts, limits);
+    countSpan.textContent = count + " / " + limit;
 
-    for (var i = 0; i < posList.length; i++) {
-      var p = posList[i];
-      var upper = p.toUpperCase();
-      var count = rosterCounts[upper] || 0;
-      var limit = limits[upper] || 4;
-      var card = document.getElementById("card-pos-" + p);
-      var countSpan = document.getElementById("count-" + p);
-      var warnDiv = document.getElementById("warn-" + p);
+    if (count >= limit && flexUsed >= flexTotal) {
+      card.classList.add("capped");
+      warnDiv.textContent = "⚠️ Capped: extras are bench depth (~30% value)";
+    } else if (count > limit) {
+      card.classList.remove("capped");
+      warnDiv.textContent = "Flex/bench slots used: " + flexUsed + " / " + flexTotal;
+    } else {
+      card.classList.remove("capped");
+      warnDiv.textContent = "";
+    }
+  }
 
-      countSpan.textContent = count + " / " + limit;
-
-      if (count >= limit && flexUsed >= flexTotal) {
-        card.classList.add("capped");
-        warnDiv.textContent = "⚠️ Capped: extras are bench depth (~30% value)";
-      } else if (count > limit) {
-        card.classList.remove("capped");
-        warnDiv.textContent = "Flex/bench slots used: " + flexUsed + " / " + flexTotal;
-      } else {
-        card.classList.remove("capped");
-        warnDiv.textContent = "";
+  function getEvalRowMap() {
+    var ev = state.evalResult;
+    if (!ev) return null;
+    if (ev._rowMap) return ev._rowMap;
+    if (!ev.allRows) return null;
+    var rowMap = new Map();
+    for (var r = 0; r < ev.allRows.length; r++) {
+      if (!rowMap.has(ev.allRows[r].name)) {
+        rowMap.set(ev.allRows[r].name, ev.allRows[r]);
       }
     }
+    ev._rowMap = rowMap;
+    return rowMap;
+  }
 
-    // Total VORP captured by my team
-    var rowMap = state.evalResult && state.evalResult._rowMap;
-    if (!rowMap && state.evalResult && state.evalResult.allRows) {
-      rowMap = new Map();
-      var allRows = state.evalResult.allRows;
-      for (var r = 0; r < allRows.length; r++) {
-        if (!rowMap.has(allRows[r].name)) {
-          rowMap.set(allRows[r].name, allRows[r]);
-        }
-      }
-      state.evalResult._rowMap = rowMap;
-    }
-
+  // Totals for my picks: count and raw VORP (picks absent from the board are skipped)
+  function summarizeMyPicks(rowMap) {
+    var totals = { drafted: 0, vorp: 0 };
     for (var j = 0; j < state.pickHistory.length; j++) {
       var pick = state.pickHistory[j];
-      if (pick.isMine) {
-        totalDrafted++;
-        var match = rowMap ? rowMap.get(pick.name) : null;
-        if (match) {
-          totalVorp += match.rawVorp;
-        }
-      }
+      if (!pick.isMine) continue;
+      totals.drafted++;
+      var match = rowMap ? rowMap.get(pick.name) : null;
+      if (match) totals.vorp += match.rawVorp;
     }
+    return totals;
+  }
 
-    var leagueSlots = (state.draftData && state.draftData.config && state.draftData.config.league && state.draftData.config.league.slots) || {};
-    var totalSlots = Object.keys(leagueSlots).reduce(function (sum, k) { return sum + (leagueSlots[k] || 0); }, 0);
-    document.getElementById("roster-total-count").textContent = totalDrafted + " / " + (totalSlots || 18);
-    document.getElementById("stat-total-vorp").textContent = totalVorp.toFixed(1);
-
-    // Pick history feed
-    historyFeed.innerHTML = "";
-    document.getElementById("history-total-picks").textContent = state.pickHistory.length + " picks";
-
-    var reversed = [...state.pickHistory].reverse();
-    for (var k = 0; k < reversed.length; k++) {
-      var item = reversed[k];
-      var div = document.createElement("div");
-      div.className = "history-item " + (item.isMine ? "is-mine" : "");
-      div.innerHTML = `
+  function buildHistoryItem(item) {
+    var div = document.createElement("div");
+    div.className = "history-item " + (item.isMine ? "is-mine" : "");
+    div.innerHTML = `
         <div>
           <span class="hist-pick">#${item.pickNumber}</span>
           <span style="font-weight:600;">${escapeHtml(item.name)}</span>
@@ -1036,13 +1037,37 @@
         </div>
         <button class="btn-icon hist-remove-btn" title="Remove Pick #${item.pickNumber} from history">×</button>
       `;
-      (function (pickNumber) {
-        div.querySelector(".hist-remove-btn").onclick = function (e) {
-          e.stopPropagation();
-          removePick(pickNumber);
-        };
-      })(item.pickNumber);
-      historyFeed.appendChild(div);
+    div.querySelector(".hist-remove-btn").onclick = function (e) {
+      e.stopPropagation();
+      removePick(item.pickNumber);
+    };
+    return div;
+  }
+
+  function renderSidebar(rosterCounts) {
+    var limits = state.rosterLimits;
+    var posList = ["c", "f", "d", "g"];
+    var flexTotal = limits.FLEX || 0;
+    var flexUsed = GameTheory.getFlexUsed(rosterCounts, limits);
+
+    for (var i = 0; i < posList.length; i++) {
+      renderPositionCard(posList[i], rosterCounts, limits, flexUsed, flexTotal);
+    }
+
+    var totals = summarizeMyPicks(getEvalRowMap());
+
+    var leagueSlots = (state.draftData && state.draftData.config && state.draftData.config.league && state.draftData.config.league.slots) || {};
+    var totalSlots = Object.keys(leagueSlots).reduce(function (sum, k) { return sum + (leagueSlots[k] || 0); }, 0);
+    document.getElementById("roster-total-count").textContent = totals.drafted + " / " + (totalSlots || 18);
+    document.getElementById("stat-total-vorp").textContent = totals.vorp.toFixed(1);
+
+    // Pick history feed
+    historyFeed.innerHTML = "";
+    document.getElementById("history-total-picks").textContent = state.pickHistory.length + " picks";
+
+    var reversed = [...state.pickHistory].reverse();
+    for (var k = 0; k < reversed.length; k++) {
+      historyFeed.appendChild(buildHistoryItem(reversed[k]));
     }
   }
 
