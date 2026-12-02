@@ -127,7 +127,7 @@ function runDraft(slot, seed, useEngine, verbose) {
   return { mineScore, meanOthers: others.reduce((a, b) => a + b, 0) / others.length, rank, mix, first6, roster: teams[slot - 1] };
 }
 
-module.exports = { runDraft, lineupPoints };
+module.exports = { runDraft };
 
 if (require.main === module) {
   const opt = args();
