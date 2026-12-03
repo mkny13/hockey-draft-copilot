@@ -208,10 +208,10 @@
     },
     {
       "package": "ws",
-      "version": "8.23.0",
+      "version": "8.23.1",
       "publisher": "lpinca",
       "repository": "https://github.com/websockets/ws",
-      "published": "2026-11-12T21:39:13.861Z",
+      "published": "2026-11-27T18:19:04.388Z",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     }
