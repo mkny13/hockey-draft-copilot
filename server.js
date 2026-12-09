@@ -113,7 +113,7 @@ function parseBoundedFloat(val, min, max) {
   if (val === undefined || val === null) return null;
   const num = typeof val === 'number'
     ? val
-    : (typeof val === 'string' && val.trim() !== '' ? parseFloat(val.trim()) : NaN);
+    : (typeof val === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(val.trim()) ? Number(val.trim()) : NaN);
   if (Number.isFinite(num) && num >= min && num <= max) {
     return num;
   }
@@ -135,7 +135,7 @@ function getPickHistoryIntegrity(state) {
       byNumber.get(num).push(entry);
     }
     const name = (entry && entry.name) || '';
-    if (name) {
+    if (name && Number.isFinite(num) && num >= 1) {
       if (!byName.has(name)) byName.set(name, new Set());
       byName.get(name).add(num);
     }
@@ -554,7 +554,7 @@ app.post('/api/pick', (req, res) => {
   const cleanName = master ? master.n : validName;
 
   // If already picked, avoid duplicate
-  if (draftState.drafted[cleanName] || draftState.mine[cleanName]) {
+  if (Object.hasOwn(draftState.drafted, cleanName) || Object.hasOwn(draftState.mine, cleanName)) {
     return res.json({ message: 'Player already drafted', state: draftState });
   }
 
@@ -687,7 +687,7 @@ app.post('/api/repair-pick', (req, res) => {
   // Store the board's own spelling so the repaired player leaves the available list
   const master = findPlayer(validName);
   const cleanName = master ? master.n : validName;
-  if (draftState.drafted[cleanName] || draftState.mine[cleanName]) {
+  if (Object.hasOwn(draftState.drafted, cleanName) || Object.hasOwn(draftState.mine, cleanName)) {
     return res.status(400).json({ error: `${cleanName} is already recorded in the draft history` });
   }
 

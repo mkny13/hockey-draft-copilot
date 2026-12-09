@@ -124,7 +124,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (status && status.connected) {
         showFeedback(`Ping OK (${status.latency}ms)`, true);
       } else {
-        showFeedback(`Ping failed: ${status.error || "offline"}`, false);
+        showFeedback(`Ping failed: ${(status && status.error) || "offline"}`, false);
       }
     });
   });

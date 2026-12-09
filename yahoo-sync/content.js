@@ -19,6 +19,7 @@
   const syncedNames = new Set();
   let pendingQueue = [];
   let isFlushing = false;
+  let syncEpoch = 0;
   let pendingRetryTimer = null;
   let retryBackoffMs = 1000;
   const MAX_BACKOFF_MS = 10000;
@@ -119,7 +120,7 @@
         pickCount = Math.max(0, pickCount - 1);
         renderCounters();
       }
-    } else if (data.type === "PICK_MADE") {
+    } else if (data.type === "PICK_MADE" || data.type === "PICK_REPAIRED") {
       if (data.payload && data.payload.name) {
         const cleanName = data.payload.name.trim();
         sent.add(cleanName.toLowerCase());
@@ -127,7 +128,9 @@
         dropRecordedFromPending(cleanName);
         if (data.state && Array.isArray(data.state.pickHistory)) {
           pickCount = data.state.pickHistory.length;
-          lastSyncedPick = `${pickCount}. ${cleanName}`;
+          if (data.type === "PICK_MADE") {
+            lastSyncedPick = `${pickCount}. ${cleanName}`;
+          }
           renderCounters();
         }
       }
@@ -161,6 +164,7 @@
   }
 
   function resetLocalSyncState(reason) {
+    syncEpoch++;
     sent.clear();
     syncedNames.clear();
     pendingQueue = [];
@@ -453,6 +457,13 @@
         syncWsUrl = syncBaseUrl.replace(/^http/, "ws");
         const srv = document.getElementById("hud-server");
         if (srv) srv.textContent = syncBaseUrl;
+        if (wsClient && wsClient.url !== syncWsUrl) {
+          const oldWs = wsClient;
+          wsClient = null;
+          oldWs.onclose = null;
+          oldWs.onerror = null;
+          try { oldWs.close(); } catch (_) {}
+        }
         connectWebSocket();
       }
     });
@@ -542,6 +553,7 @@
           continue;
         }
 
+        const epoch = syncEpoch;
         let res;
         try {
           res = await fetch(`${syncBaseUrl}/api/pick`, {
@@ -550,11 +562,13 @@
             body: JSON.stringify({ name: item.name, ...item.meta })
           });
         } catch (err) {
+          if (epoch !== syncEpoch) return;
           console.warn(`[Draft Co-Pilot] Network error retrying pick: ${item.name}`, err);
           retryBackoffMs = Math.min(MAX_BACKOFF_MS, Math.round(retryBackoffMs * 1.5));
           scheduleQueueFlush(retryBackoffMs);
           return;
         }
+        if (epoch !== syncEpoch) return;
 
         if (res.ok) {
           console.log(`[Draft Co-Pilot] ✓ Retry successfully synced pick: ${item.name}`);
