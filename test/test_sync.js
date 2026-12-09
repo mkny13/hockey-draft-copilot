@@ -1039,6 +1039,132 @@ const names = (w) => w.__posts.map((p) => p.name);
     assert.strictEqual(leaked, 0, 'No abort timer left pending after a rejected fetch');
     console.log('✓ Background: health check clears its abort timer when fetch rejects');
   }
+
+  // 15. PICK_REPAIRED WS message syncs repaired player so scanner/retry does not re-POST or double-count
+  {
+    const w = makeWindow('<div class="wrap"><div class="toast"><div>Cale Makar / COL, D</div><div>R1, P4 - Team D</div></div></div>');
+    w.__fetchMode = 'fail';
+    w.eval(playersData);
+    w.eval(contentJs);
+    await waitFor(() => w.__posts.length >= 1);
+    const countBefore = w.__posts.length;
+
+    const hudCount = w.document.getElementById('hud-count');
+    await waitFor(() => hudCount.textContent.includes('pending'));
+
+    await waitFor(() => w.__sockets.length >= 1);
+    const sock = w.__sockets[0];
+    sock.onopen();
+    sock.onmessage({ data: JSON.stringify({
+      type: 'PICK_REPAIRED',
+      payload: { pickNumber: 4, name: 'Cale Makar' },
+      state: { pickHistory: [{ pickNumber: 4, name: 'Cale Makar' }] }
+    }) });
+
+    assert.strictEqual(hudCount.textContent, '1 synced', 'PICK_REPAIRED updates synced count and clears pending');
+    w.__fetchMode = 'ok';
+    await settleScans(w, 4);
+    assert.strictEqual(w.__posts.length, countBefore, 'No duplicate POST after PICK_REPAIRED');
+    w.close();
+    console.log('✓ Extension: PICK_REPAIRED updates local sync state and prevents duplicate POST');
+  }
+
+  // 16. RESET during an in-flight retry fetch prevents stale fetch resolution from incrementing pickCount
+  {
+    const w = makeWindow('<div class="wrap"><div class="toast"><div>Leon Draisaitl / EDM, F</div><div>R1, P3 - Team C</div></div></div>');
+    w.__fetchMode = 'fail';
+    w.eval(playersData);
+    w.eval(contentJs);
+    await waitFor(() => w.__posts.length >= 1);
+
+    const hudCount = w.document.getElementById('hud-count');
+    await waitFor(() => hudCount.textContent.includes('pending'));
+    w.document.querySelector('.toast').remove();
+
+    // Hold the retry fetch in-flight
+    w.__fetchMode = 'manual';
+    await waitFor(() => w.__manualFetches.length >= 1);
+    const inFlight = w.__manualFetches[0];
+
+    // Server broadcasts RESET while retry fetch is in-flight
+    await waitFor(() => w.__sockets.length >= 1);
+    const sock = w.__sockets[0];
+    sock.onopen();
+    sock.onmessage({ data: JSON.stringify({ type: 'RESET', payload: { resetId: 999 } }) });
+    assert.strictEqual(hudCount.textContent, '0 synced');
+
+    // Now the stale retry fetch resolves ok
+    inFlight.resolve({ ok: true, json: () => Promise.resolve({}) });
+    await settle(2, 20);
+    assert.strictEqual(hudCount.textContent, '0 synced', 'Stale in-flight retry must not increment pickCount after RESET');
+    w.close();
+    console.log('✓ Extension: in-flight retry fetch after RESET does not resurrect stale pick count');
+  }
+
+  // 17. Changing syncUrl in chrome.storage.onChanged reconnects WebSocket to the new URL
+  {
+    const w = makeWindow('<div></div>');
+    let storageChangedCallback = null;
+    w.chrome.storage.onChanged.addListener = (fn) => { storageChangedCallback = fn; };
+    w.WebSocket = class {
+      constructor(url) { this.url = url; this.readyState = 1; this.closed = false; w.__sockets.push(this); }
+      close() { this.closed = true; this.readyState = 3; }
+    };
+    w.WebSocket.OPEN = 1; w.WebSocket.CONNECTING = 0;
+    w.eval(playersData);
+    w.eval(contentJs);
+    await waitFor(() => w.__sockets.length >= 1);
+    assert.strictEqual(w.__sockets[0].url, 'ws://localhost:3333');
+
+    storageChangedCallback({ syncUrl: { newValue: 'http://127.0.0.1:4444' } }, 'local');
+    assert.strictEqual(w.__sockets[0].closed, true, 'Old WebSocket is closed when syncUrl changes');
+    assert.strictEqual(w.__sockets.length, 2, 'New WebSocket is opened for the updated syncUrl');
+    assert.strictEqual(w.__sockets[1].url, 'ws://127.0.0.1:4444');
+    w.close();
+    console.log('✓ Extension: changing syncUrl reconnects WebSocket to the new URL');
+  }
+
+  // 18. popup.js btnPing handles undefined status without throwing TypeError
+  {
+    const popupHtml = fs.readFileSync(path.join(SYNC, 'popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.join(SYNC, 'popup.js'), 'utf8');
+    const dom = new JSDOM(popupHtml, { url: 'chrome-extension://test/popup.html', runScripts: 'outside-only' });
+    const pw = dom.window;
+    let uncaught = null;
+    pw.addEventListener('error', (e) => { uncaught = e.error || e; });
+    pw.chrome = {
+      storage: { local: { get: async () => ({}) } },
+      runtime: {
+        lastError: null,
+        onMessage: { addListener() {} },
+        sendMessage: (msg, cb) => {
+          if (msg.type === 'checkNow' && cb) cb(undefined);
+        }
+      }
+    };
+    pw.eval(popupJs);
+    pw.document.dispatchEvent(new pw.Event('DOMContentLoaded'));
+    await settle(1, 20);
+    pw.document.getElementById('btn-ping').click();
+    await settle(1, 20);
+    assert.strictEqual(uncaught, null, 'btnPing must not throw when status is undefined');
+    assert.strictEqual(pw.document.getElementById('feedback-msg').textContent, 'Ping failed: offline');
+    pw.close();
+    console.log('✓ Popup: btnPing handles undefined status gracefully');
+  }
+
+  // 19. bookmarklet.js retries a pick on the next scan if the initial POST failed
+  {
+    const bmJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'bookmarklet.js'), 'utf8');
+    const w = makeWindow(WRAPPER_WITH_LIST);
+    let calls = 0;
+    w.__fetchMode = () => (++calls === 1 ? 'fail' : 'ok');
+    w.eval(bmJs);
+    await waitFor(() => w.__posts.length >= 2);
+    assert(w.__posts.every((p) => p.name === 'Nathan MacKinnon'), 'Bookmarklet retries failed pick on next scan');
+    w.close();
+    console.log('✓ Bookmarklet: failed POST is retried on the next scan');
+  }
   }
 
   console.log('ALL SYNC TESTS PASSED!');

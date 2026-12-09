@@ -29,7 +29,7 @@
         sentPlayers.clear();
         pickCount = 0;
         document.getElementById('copilot-bm-count').textContent = '0 synced';
-        fetch(RESET_URL, { method: 'POST' });
+        fetch(RESET_URL, { method: 'POST' }).catch(() => {});
       }
     });
   }
@@ -72,11 +72,19 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: clean, isMine: isMine, round: round, pickInRound: pickInRound })
     })
-    .then(r => r.json())
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
     .then(() => {
       console.log('[' + platform + ' Draft Sync] ✓ Synced pick #' + pickCount + ': ' + clean);
     })
-    .catch(err => console.error('[' + platform + ' Draft Sync] Failed to sync ' + clean + ':', err));
+    .catch(err => {
+      sentPlayers.delete(clean.toLowerCase());
+      pickCount = Math.max(0, pickCount - 1);
+      if (cnt) cnt.textContent = pickCount + ' synced';
+      console.error('[' + platform + ' Draft Sync] Failed to sync ' + clean + ':', err);
+    });
   }
 
   function scanDraftBoard() {

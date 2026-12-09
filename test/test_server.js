@@ -1165,6 +1165,56 @@ const httpGet = (port, pathName, headers = {}, host = '127.0.0.1') => new Promis
       fs.rmSync(tmpIso, { recursive: true, force: true });
     }
     console.log('✓ No two draft states share a mutable sub-object; reset survives server restart');
+
+    // Bug-scan regression tests:
+    // 1. parseBoundedFloat rejects trailing non-numeric characters (e.g. "7.5abc")
+    {
+      const badFloatRes = await fetch(`${base}/api/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stdDev: '7.5abc' })
+      });
+      assert.strictEqual(badFloatRes.status, 400, 'parseBoundedFloat must reject trailing non-numeric characters');
+      console.log('✓ parseBoundedFloat rejects trailing non-numeric characters');
+    }
+
+    // 2. Object.prototype property names ("toString", "constructor") are not treated as already drafted
+    {
+      await post(base, '/api/reset');
+      const protoPick = await json(post(base, '/api/pick', { name: 'toString', manual: true, isMine: false }));
+      assert.strictEqual(protoPick.success, true, 'toString must not collide with Object.prototype in drafted');
+      await post(base, '/api/undo');
+      await post(base, '/api/settings', { currentPick: 2 });
+      const protoRepair = await json(post(base, '/api/repair-pick', { pickNumber: 1, name: 'constructor' }));
+      assert.strictEqual(protoRepair.success, true, 'constructor must not collide with Object.prototype in repair-pick');
+      await post(base, '/api/reset');
+      console.log('✓ Pick and repair-pick do not collide with Object.prototype keys');
+    }
+
+    // 3. getPickHistoryIntegrity ignores non-numeric pickNumbers in duplicateNames
+    {
+      const tmpNan = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-nan-'));
+      const nanStateFile = path.join(tmpNan, 'state.json');
+      fs.writeFileSync(nanStateFile, JSON.stringify({
+        currentPick: 3,
+        pickHistory: [
+          { pickNumber: 1, name: 'Connor McDavid' },
+          { name: 'Connor McDavid' }
+        ]
+      }));
+      const srvNan = await startServer(nanStateFile);
+      try {
+        const evNan = await json(fetch(`${srvNan.base}/api/evaluation`));
+        for (const dup of evNan.pickHistoryIntegrity.duplicateNames) {
+          assert(dup.pickNumbers.every((n) => typeof n === 'number' && Number.isFinite(n)),
+            `duplicateNames.pickNumbers must only contain finite numbers, got ${JSON.stringify(dup.pickNumbers)}`);
+        }
+      } finally {
+        await terminate(srvNan.child);
+        fs.rmSync(tmpNan, { recursive: true, force: true });
+      }
+      console.log('✓ getPickHistoryIntegrity ignores invalid pickNumbers in duplicateNames');
+    }
   } finally {
     await terminate(child);
     fs.rmSync(tmp, { recursive: true, force: true });
