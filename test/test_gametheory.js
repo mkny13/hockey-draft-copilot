@@ -840,4 +840,48 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ Characterization: Monte Carlo config, tradeoffs, and row evaluation edge branches');
 }
 
+// Bug scan 2026-12 regression tests (#211)
+{
+  // 1. normalCDF and sampleNormalNoise handle NaN/undefined mean/std without returning NaN
+  assert.strictEqual(GT.normalCDF(10, NaN, 7), 0.5, 'normalCDF returns 0.5 when mean is NaN');
+  assert.strictEqual(GT.normalCDF(10, undefined, 7), 0.5, 'normalCDF returns 0.5 when mean is undefined');
+  const noisy = GT.sampleNormalNoise(10, NaN, GT.mulberry32(1));
+  assert.strictEqual(Number.isFinite(noisy), true, 'sampleNormalNoise falls back when std is NaN');
+
+  // 2. findNextAlt tolerates omitted excludeNames
+  const alt = GT.findNextAlt(
+    [
+      { name: 'Center A', pos: ['C'], adjVorp: 20, survivalProb: 0.5 },
+      { name: 'Center B', pos: ['C'], adjVorp: 12, survivalProb: 0.8 }
+    ],
+    { name: 'Center A', pos: ['C'] }
+  );
+  assert.strictEqual(alt.adjVorp > 0, true, 'findNextAlt works without excludeNames');
+
+  // 3. comparePlayersGameTheory preserves adp: null (unranked = 999), adjVorp: 0, dropoff: 0
+  const unrankedBoard = GT.evaluateBoard([
+    { id: 1, name: 'RankedStar', pos: ['C'], vorp: 50, adp: { espn: 20 } },
+    { id: 2, name: 'UnrankedGuy', pos: ['F'], vorp: 40, adp: null }
+  ], { currentPick: 140, slot: 1, teams: 8 });
+  const rA = unrankedBoard.availableRows.find(p => p.name === 'UnrankedGuy');
+  const rB = unrankedBoard.availableRows.find(p => p.name === 'RankedStar');
+  const cmpUnranked = GT.comparePlayersGameTheory(rA, rB, null, null, unrankedBoard.targetTurn, 7.0, unrankedBoard.availableRows);
+  assert.strictEqual(cmpUnranked.pSurviveA > 0.99, true, 'comparePlayersGameTheory treats adp: null as unranked (999), not 100');
+
+  const cmpZero = GT.comparePlayersGameTheory(
+    { name: 'ZeroA', pos: ['C'], adjVorp: 0, rawVorp: 20, adp: 50, dropoff: 0 },
+    { name: 'TenB', pos: ['F'], adjVorp: 10, rawVorp: 10, adp: 50, dropoff: 0 },
+    null, null, 50, 7.0
+  );
+  assert.strictEqual(cmpZero.lossA, 0.1, 'comparePlayersGameTheory uses adjVorp=0 and dropoff=0 instead of rawVorp/10');
+
+  // 4. evaluatePlayerRow coerces null/non-numeric vorp to 0 so rawVorp is always finite
+  const nullVorpBoard = GT.evaluateBoard([
+    { id: 1, name: 'NullVorp', pos: ['C'], vorp: null, adp: 10 }
+  ], { currentPick: 1, slot: 1, teams: 8 });
+  assert.strictEqual(nullVorpBoard.allRows[0].rawVorp, 0, 'null vorp coerced to 0');
+  assert.strictEqual(nullVorpBoard.allRows[0].adjVorp, 0, 'null vorp adjVorp is 0');
+  console.log('✓ Bug scan 2026-12 edge-case regression tests pass');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

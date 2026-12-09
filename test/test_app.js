@@ -1121,6 +1121,63 @@ function makeAppWindow(customPlayers, customState, customReport, customFetchResp
     console.log('✓ WS reconnect keeps a single timer handle on window.__copilotAppWsReconnectTimer');
   }
 
+  // Bug scan 2026-12 regression tests (#211)
+  {
+    // 1. init() surfaces HTTP 500 JSON error on /draft_data.json instead of silently leaving UI blank
+    {
+      const w = makeAppWindow([], {}, null, {
+        '/draft_data.json': async () => ({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: 'Board unavailable' })
+        })
+      });
+      w.eval(gametheoryJs);
+      w.eval(appJs);
+      const errBar = w.document.getElementById('request-error');
+      await waitFor(() => errBar.style.display === 'flex', { message: 'init() HTTP 500 shows request-error' });
+      w.close();
+    }
+
+    // 2. isStaleState rejects INIT_STATE from the same bootId with an older revision
+    {
+      const base = { slot: 5, teams: 8, drafted: {}, mine: {}, pickHistory: [] };
+      const w = makeAppWindow(null, { ...base, currentPick: 5, revision: 5, bootId: 'boot-same' });
+      w.eval(gametheoryJs);
+      w.eval(appJs);
+      const cur = w.document.getElementById('disp-current-pick');
+      await waitFor(() => cur.textContent === '5' && w.__sockets.length > 0, { message: 'initial rev 5 applied' });
+      w.__sockets[0].onmessage({
+        data: JSON.stringify({
+          type: 'INIT_STATE',
+          state: { ...base, currentPick: 1, revision: 2, bootId: 'boot-same' }
+        })
+      });
+      await sleep(30);
+      assert.strictEqual(cur.textContent, '5', 'older INIT_STATE with same bootId must not roll back newer state');
+      w.close();
+    }
+
+    // 3. rowPassesFilters handles missing name/team during search without throwing
+    {
+      const malformedPlayers = [
+        { id: 1, name: 'McDavid', team: 'EDM', pos: ['C'], vorp: 100, adp: 1 },
+        { id: 2, pos: ['F'], vorp: 10, adp: 50 }
+      ];
+      const w = makeAppWindow(malformedPlayers);
+      w.eval(gametheoryJs);
+      w.eval(appJs);
+      await waitFor(() => w.document.getElementById('board-tbody').children.length === 2, { message: 'board rendered' });
+      const searchInput = w.document.getElementById('filter-search');
+      searchInput.value = 'mcd';
+      searchInput.oninput();
+      await waitFor(() => w.document.getElementById('board-tbody').children.length === 1, { message: 'search filtered safely' });
+      assert(w.document.getElementById('board-tbody').textContent.includes('McDavid'));
+      w.close();
+    }
+    console.log('✓ Bug scan 2026-12 UI regression tests pass');
+  }
+
   console.log('ALL APP TESTS PASSED!');
 })().catch((err) => {
   console.error(err);

@@ -24,7 +24,7 @@
    */
   function normalCDF(x, mean, std) {
     if (!std || std <= 0) std = 7.0;
-    if (x === null || x === undefined || isNaN(x)) return 0.5;
+    if (x === null || x === undefined || isNaN(x) || mean === null || mean === undefined || isNaN(mean)) return 0.5;
     var z = (x - mean) / std;
     var absZ = Math.abs(z);
     var t = 1.0 / (1.0 + 0.2316419 * absZ);
@@ -362,7 +362,9 @@
     var surv = isDrafted ? 0 : pSurvive(targetTurn, adpNum, stdDev);
     var posArray = r.pos || r.p || [];
     var mult = applyMustFillCap(getDiminishingMultiplier(posArray, rosterCounts, rosterLimits), posArray, mustFill);
-    var rawVorp = r.vorp !== undefined ? r.vorp : (r.rawVorp || 0);
+    var rawVorp = (typeof r.vorp === "number" && !isNaN(r.vorp))
+      ? r.vorp
+      : ((typeof r.rawVorp === "number" && !isNaN(r.rawVorp)) ? r.rawVorp : 0);
     var adjVorp = discountVorp(rawVorp, mult);
 
     var drop = resolveRowDropoff(r, name, isDrafted, dynamicCliffs);
@@ -604,6 +606,7 @@
    * Returns a stand-in row { name, adjVorp } or null when nobody is left.
    */
   function findNextAlt(availableRows, player, excludeNames) {
+    excludeNames = excludeNames || [];
     var group = (player.pos || [])[0];
     var pool = [];
     for (var i = 0; i < availableRows.length; i++) {
@@ -636,22 +639,25 @@
       nextAltB = nextAltB || findNextAlt(availableRows, playerB, [playerA.name]);
     }
 
-    var vorpA = playerA.adjVorp || playerA.rawVorp || playerA.vorp || 0;
-    var vorpB = playerB.adjVorp || playerB.rawVorp || playerB.vorp || 0;
+    var vorpA = playerA.adjVorp !== undefined ? playerA.adjVorp : (playerA.rawVorp !== undefined ? playerA.rawVorp : (playerA.vorp || 0));
+    var vorpB = playerB.adjVorp !== undefined ? playerB.adjVorp : (playerB.rawVorp !== undefined ? playerB.rawVorp : (playerB.vorp || 0));
+
+    var dropA = (playerA.dropoff !== undefined && playerA.dropoff !== null) ? playerA.dropoff : 10;
+    var dropB = (playerB.dropoff !== undefined && playerB.dropoff !== null) ? playerB.dropoff : 10;
 
     var altVorpA = nextAltA
-      ? (nextAltA.adjVorp || nextAltA.rawVorp || 0)
-      : Math.max(0, vorpA - (playerA.dropoff || 10));
+      ? (nextAltA.adjVorp !== undefined ? nextAltA.adjVorp : (nextAltA.rawVorp || 0))
+      : Math.max(0, vorpA - dropA);
 
     var altVorpB = nextAltB
-      ? (nextAltB.adjVorp || nextAltB.rawVorp || 0)
-      : Math.max(0, vorpB - (playerB.dropoff || 10));
+      ? (nextAltB.adjVorp !== undefined ? nextAltB.adjVorp : (nextAltB.rawVorp || 0))
+      : Math.max(0, vorpB - dropB);
 
     var lossA = Math.max(0.1, vorpA - altVorpA);
     var lossB = Math.max(0.1, vorpB - altVorpB);
 
-    var adpA = playerA.adp || 100;
-    var adpB = playerB.adp || 100;
+    var adpA = (playerA.adp === null) ? 999 : (playerA.adp || 100);
+    var adpB = (playerB.adp === null) ? 999 : (playerB.adp || 100);
 
     var pA = pSurvive(targetTurn, adpA, stdDev);
     var pB = pSurvive(targetTurn, adpB, stdDev);
@@ -1134,7 +1140,7 @@
    * One noisy ADP observation: N(mean, std^2).
    */
   function sampleNormalNoise(mean, std, rng) {
-    var s = (std === undefined || std === null || std <= 0) ? 7.0 : std;
+    var s = (!std || isNaN(std) || std <= 0) ? 7.0 : std;
     return mean + gaussian(rng) * s;
   }
 

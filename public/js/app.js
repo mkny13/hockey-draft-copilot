@@ -89,11 +89,13 @@
 
     try {
       var res = await fetch("/draft_data.json");
+      if (!res.ok) throw new Error("HTTP " + res.status);
       state.draftData = await res.json();
       state.masterPlayers = state.draftData.players || [];
 
       // Fetch latest server state
       var stateRes = await fetch("/api/state");
+      if (!stateRes.ok) throw new Error("HTTP " + stateRes.status);
       var sData = await stateRes.json();
       applyServerState(sData);
 
@@ -384,7 +386,7 @@
 
   function isStaleState(s, isInit) {
     if (!lastApplied || s.revision === undefined || s.bootId === undefined) return false;
-    if (s.bootId === lastApplied.bootId) return !isInit && s.revision < lastApplied.revision;
+    if (s.bootId === lastApplied.bootId) return s.revision < lastApplied.revision;
     if (retiredBoots[s.bootId]) return true;
     var a = bootStart(s.bootId), b = bootStart(lastApplied.bootId);
     return a !== null && b !== null && a < b;
@@ -868,7 +870,7 @@
   function rowPassesFilters(p, filter, q, hideDrafted) {
     if (hideDrafted && p.isDrafted) return false;
     if (filter !== "ALL" && (!p.pos || p.pos.indexOf(filter) === -1)) return false;
-    if (q && !p.name.toLowerCase().includes(q) && !p.team.toLowerCase().includes(q)) return false;
+    if (q && !(p.name || "").toLowerCase().includes(q) && !(p.team || "").toLowerCase().includes(q)) return false;
     return true;
   }
 
