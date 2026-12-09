@@ -448,6 +448,18 @@ function makeDeps() {
     const docs = fs2.readFileSync(path.join(root, 'docs', 'nhl-stats-mcp.md'), 'utf8');
     for (const n of toolNames) assert(docs.includes(n), `docs mention ${n}`);
   }
+  // Bug scan #213: a 200 with a non-JSON body must not poison the cache for the whole TTL.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-poison-'));
+    let calls = 0;
+    const bodies = ['<html>maintenance</html>', '{"ok":1}'];
+    const f = createFetcher({ cacheDir: dir, now: () => 1000, fetchImpl: async () => ({ ok: true, text: async () => bodies[Math.min(calls++, 1)] }) });
+    await assert.rejects(() => f.fetchJson('https://example.test/p', { ttl: 3600000 }), /not valid JSON/);
+    const r = await f.fetchJson('https://example.test/p', { ttl: 3600000 });
+    assert.deepStrictEqual(r.data, { ok: 1 }, 'recovered upstream is refetched, not the cached HTML');
+    assert.strictEqual(calls, 2);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
   console.log('test_mcp.js: all tests passed');
 })().catch((e) => {
   console.error(e);

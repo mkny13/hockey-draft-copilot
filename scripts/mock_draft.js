@@ -34,6 +34,11 @@ function args() {
     else if (argv[i] === '--seed') a.seed = +argv[++i];
     else if (argv[i] === '--verbose') a.verbose = true;
   }
+  const bad = (m) => { console.error(`mock_draft: ${m}`); process.exit(1); };
+  const okSlot = (n) => Number.isInteger(n) && n >= 1 && n <= TEAMS;
+  if (!okSlot(a.slot)) bad(`--slot must be an integer 1-${TEAMS}`);
+  if (a.slots && !(okSlot(a.slots[0]) && okSlot(a.slots[1]) && a.slots[0] <= a.slots[1])) bad(`--slots must be a range lo-hi within 1-${TEAMS}, e.g. 1-8`);
+  if (!Number.isInteger(a.sims) || a.sims < 1) bad('--sims must be an integer >= 1');
   return a;
 }
 
