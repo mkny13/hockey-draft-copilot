@@ -53,12 +53,17 @@ function run() {
 
   const draftData = JSON.parse(fs.readFileSync(DRAFT_DATA_PATH, 'utf8'));
 
-  let hashtagMap = new Map();
-  if (HASHTAG_PATH && fs.existsSync(HASHTAG_PATH)) {
-    console.log('Parsing Hashtag Hockey data...');
-    const htHtml = fs.readFileSync(HASHTAG_PATH, 'utf8');
-    hashtagMap = parseHashtagHockey(htHtml);
-    console.log(`Found ${hashtagMap.size} players in Hashtag Hockey dataset.`);
+  // Without usable input every player's ESPN/Yahoo ADP would be wiped below, so refuse before writing.
+  if (!HASHTAG_PATH || !fs.existsSync(HASHTAG_PATH)) {
+    console.error('Hashtag Hockey HTML not found; pass a saved-HTML path or set HASHTAG_HTML. draft_data.json left unchanged.');
+    process.exit(1);
+  }
+  console.log('Parsing Hashtag Hockey data...');
+  const hashtagMap = parseHashtagHockey(fs.readFileSync(HASHTAG_PATH, 'utf8'));
+  console.log(`Found ${hashtagMap.size} players in Hashtag Hockey dataset.`);
+  if (hashtagMap.size === 0) {
+    console.error('No players parsed from the Hashtag Hockey HTML; draft_data.json left unchanged.');
+    process.exit(1);
   }
 
   // Update draftData players

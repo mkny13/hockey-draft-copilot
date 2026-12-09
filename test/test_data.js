@@ -71,4 +71,33 @@ const stale = sandbox.window.COPILOT_PLAYER_LIST.filter((n) => !seen.has(norm(n)
 assert.strictEqual(stale.length, 0, `players_data.js must not list players missing from the board: ${stale.slice(0, 5)}`);
 console.log('✓ Extension name lookup matches the board');
 
+// Bug scan #213: scripts must fail loudly on bad input instead of silently wiping or printing NaN.
+{
+  const { spawnSync } = require('child_process');
+  const os = require('os');
+  const boardPath = path.join(__dirname, '..', 'draft_data.json');
+  const before = fs.readFileSync(boardPath);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ingest-'));
+  try {
+    const ingest = path.join(__dirname, '..', 'scripts', 'ingest_espn_adp.js');
+    const empty = path.join(tmp, 'empty.html');
+    fs.writeFileSync(empty, '<html></html>');
+    for (const arg of [path.join(tmp, 'missing.html'), empty]) {
+      const r = spawnSync(process.execPath, [ingest, arg], { encoding: 'utf8', env: { ...process.env, HASHTAG_HTML: '' } });
+      assert.notStrictEqual(r.status, 0, `ingest must fail for ${path.basename(arg)}`);
+      assert(fs.readFileSync(boardPath).equals(before), 'draft_data.json must be left unchanged');
+    }
+  } finally {
+    fs.writeFileSync(boardPath, before);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  const mock = path.join(__dirname, '..', 'scripts', 'mock_draft.js');
+  for (const a of [['--slots', '8-1'], ['--slots', '5'], ['--slots', '0-3'], ['--slots', '1-9'], ['--slot', '9'], ['--sims', '0', '--slots', '1-2']]) {
+    const r = spawnSync(process.execPath, [mock, ...a], { encoding: 'utf8' });
+    assert.notStrictEqual(r.status, 0, `mock_draft ${a.join(' ')} must exit non-zero`);
+    assert(/mock_draft:/.test(r.stderr), `mock_draft ${a.join(' ')} explains the bad argument`);
+  }
+  console.log('✓ Script input guards (ingest_espn_adp, mock_draft)');
+}
+
 console.log('ALL DATA TESTS PASSED!');

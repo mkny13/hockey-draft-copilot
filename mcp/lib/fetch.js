@@ -63,7 +63,15 @@ function createFetcher(opts = {}) {
 
   async function fetchJson(url, o) {
     const r = await fetchText(url, o);
-    return { ...r, data: JSON.parse(r.body) };
+    try {
+      return { ...r, data: JSON.parse(r.body) };
+    } catch (err) {
+      // A 200 with a non-JSON body was already cached; drop it so it is not served until the TTL ends.
+      try { fs.unlinkSync(cachePath(url)); } catch (e) { /* nothing cached */ }
+      const e = new Error(`Fetch failed for ${url}: response was not valid JSON`);
+      e.url = url;
+      throw e;
+    }
   }
 
   return { fetchText, fetchJson, cachePath };
