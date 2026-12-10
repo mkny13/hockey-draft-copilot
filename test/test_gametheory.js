@@ -950,4 +950,73 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ Bench goalie does not consume UTIL slot');
 }
 
+// Back-to-back picks (#222, ported from 40e37b5): at the first of two consecutive
+// picks the shortlist leads with the jointly planned pair; #76's targetTurn (the
+// back-to-back pick) is unchanged, and the pair's next-turn term looks past it.
+{
+  const b2bLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+  const b2bDrafted = {};
+  rawData.players.slice(0, 7).forEach((p) => { b2bDrafted[p.n] = true; });
+  const b2bOpts = { slot: 8, teams: 8, drafted: b2bDrafted, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: b2bLimits };
+  const b2b = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 8 }, b2bOpts));
+  assert(b2b.pair, 'On the clock at the first of two consecutive picks must produce a pair plan');
+  assert.notStrictEqual(b2b.pair.first.name, b2b.pair.second.name);
+  assert.deepStrictEqual(b2b.shortlist.slice(0, 2).map((c) => c.name), [b2b.pair.first.name, b2b.pair.second.name], 'Shortlist must lead with the pair');
+  const b2bNames = b2b.shortlist.map((c) => c.name);
+  assert.strictEqual(new Set(b2bNames).size, b2bNames.length, 'Shortlist with a pair has no duplicates');
+  assert(b2b.shortlist.length <= 8);
+  assert.strictEqual(b2b.targetTurn, 9, '#76: targetTurn at the snake turn stays the back-to-back pick');
+  assert.strictEqual(b2b.pair.nextTurn, 24, 'Pair next-turn term uses the next non-adjacent turn (after the pair)');
+  assert.strictEqual(b2b.liveProtocol.bestPick.name, b2b.pair.first.name);
+  assert.strictEqual(b2b.liveProtocol.pair, b2b.pair);
+  assert(b2b.liveProtocol.headline.includes('BACK-TO-BACK') && b2b.liveProtocol.headline.includes(b2b.pair.second.name));
+  assert(b2b.liveProtocol.subtext.startsWith('Nobody picks between your two turns, so plan them as one. Best pair EV '));
+  assert(b2b.pair.runnerUp && b2b.pair.ev >= b2b.pair.runnerUp.ev, 'Best pair must not lose to the runner-up');
+  const b2bSecond = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 9 }, b2bOpts));
+  assert.strictEqual(b2bSecond.pair, null, 'The second of the two picks is an ordinary single pick');
+  const nextPair = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 24 }, b2bOpts));
+  assert(nextPair.pair, 'Slot 8 gets a pair at every round turn (#24 + #25)');
+  assert.strictEqual(nextPair.pair.nextTurn, 40);
+  const slot1 = GT.evaluateBoard(rawData.players, Object.assign({}, b2bOpts, { slot: 1, currentPick: 16, drafted: {} }));
+  assert(slot1.pair, 'Slot 1 plans #16 + #17 as a pair');
+  console.log('✓ Back-to-back pair planning (ported 40e37b5) passes');
+
+  // (a) Hand-built pool where the single-pick greedy pair differs from the joint plan.
+  // One goalie already rostered: two goalies now would bench the second, so the
+  // joint plan takes the best goalie plus the defenseman instead.
+  const hb = [
+    { n: 'Goalie A', p: ['G'], posLabel: 'G', vorp: 70, fp: 300, adp: 8 },
+    { n: 'Goalie B', p: ['G'], posLabel: 'G', vorp: 68, fp: 295, adp: 9 },
+    { n: 'Def One', p: ['D'], posLabel: 'D', vorp: 55, fp: 260, adp: 10 },
+    { n: 'Fwd One', p: ['F'], posLabel: 'F', vorp: 40, fp: 250, adp: 30 },
+    { n: 'Fwd Two', p: ['F'], posLabel: 'F', vorp: 35, fp: 245, adp: 40 },
+    { n: 'Ctr One', p: ['C'], posLabel: 'C', vorp: 30, fp: 240, adp: 50 }
+  ];
+  const hbOpts = { slot: 8, teams: 8, currentPick: 8, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 1, total: 1 }, rosterLimits: b2bLimits };
+  const hbRes = GT.evaluateBoard(hb, hbOpts);
+  const greedyTop2 = hbRes.availableRows.slice().sort((x, y) => y.adjVorp - x.adjVorp).slice(0, 2).map((c) => c.name);
+  assert.deepStrictEqual(greedyTop2, ['Goalie A', 'Goalie B'], 'Fixture: greedy single-pick values take both goalies');
+  assert(hbRes.pair, 'Hand-built pool at a snake turn yields a pair');
+  assert.deepStrictEqual([hbRes.pair.first.name, hbRes.pair.second.name].sort(), ['Def One', 'Goalie A'], 'Joint plan pairs the goalie with the defenseman');
+  assert.deepStrictEqual(hbRes.shortlist.slice(0, 2).map((c) => c.name).sort(), ['Def One', 'Goalie A']);
+  const evs = hbRes.pair.plans.map((pl) => pl.ev);
+  assert.strictEqual(hbRes.pair.ev, Math.max.apply(null, evs), 'The chosen pair maximizes joint EV over every candidate pair');
+  const twoGoalies = hbRes.pair.plans.find((pl) => [pl.first.name, pl.second.name].sort().join() === 'Goalie A,Goalie B');
+  assert(twoGoalies && twoGoalies.ev < hbRes.pair.ev, 'Greedy two-goalie pair scores below the joint plan');
+  console.log('✓ Back-to-back pair maximizes joint EV where greedy differs');
+
+  // (b) Not at the first of a back-to-back: no pair, shortlist unchanged from main.
+  const midDrafted = {};
+  rawData.players.slice(0, 11).forEach((p) => { midDrafted[p.n] = true; });
+  const mid = GT.evaluateBoard(rawData.players, { currentPick: 12, slot: 5, teams: 8, drafted: midDrafted, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: b2bLimits });
+  assert.strictEqual(mid.onTheClock, true);
+  assert.strictEqual(mid.pair, null, 'No pair plan when the next pick is not mine');
+  assert.strictEqual(mid.liveProtocol.pair, null);
+  assert.deepStrictEqual(mid.shortlist.map((c) => c.name), ['Kirill Kaprizov', 'Matt Boldy', 'Cole Caufield', 'Tage Thompson', 'Filip Forsberg', 'Andrei Vasilevskiy', 'Cale Makar', 'Zach Werenski'], 'Shortlist off a back-to-back matches main');
+  assert.strictEqual(mid.liveProtocol.headline, '🎯 GAME THEORY PICK: Draft Kirill Kaprizov (F)');
+  const waiting = GT.evaluateBoard(rawData.players, { currentPick: 3, slot: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: b2bLimits });
+  assert.strictEqual(waiting.pair, null, 'No pair plan while waiting for the turn');
+  console.log('✓ No pair plan off a back-to-back; shortlist unchanged');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');
