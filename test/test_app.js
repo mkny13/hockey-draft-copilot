@@ -976,6 +976,24 @@ function makeAppWindow(customPlayers, customState, customReport, customFetchResp
     console.log('✓ renderShortlist builds cards with rank, badge, risk pill, and draft buttons');
   }
 
+  // 17b. Back-to-back picks: the banner offers a draft button for each half of the planned pair (#222)
+  {
+    const b2bState = { currentPick: 8, slot: 8, teams: 8, stdDev: 7.0, rosterLimits: { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 }, drafted: {}, mine: {}, pickHistory: [] };
+    const w = makeAppWindow(null, b2bState);
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+    const doc = w.document;
+    const quick = doc.getElementById('banner-quick-action');
+    await waitFor(() => quick?.querySelectorAll('button').length === 2, { message: 'two banner draft buttons for a back-to-back pair' });
+    const btns = quick.querySelectorAll('button');
+    assert(/BACK-TO-BACK/.test(doc.getElementById('banner-headline').textContent), 'banner headline names the back-to-back plan');
+    assert(btns[0].textContent.startsWith('Draft ') && btns[1].textContent.startsWith('Draft '), 'both buttons draft a player');
+    assert.notStrictEqual(btns[0].textContent, btns[1].textContent, 'the two buttons draft different players');
+    assert.strictEqual(quick.querySelectorAll('img,script').length, 0, 'pair names are rendered as text');
+    w.close();
+    console.log('✓ Banner offers two draft buttons at a back-to-back pick');
+  }
+
   // Rejected requests are shown, and stale/restarted state is ordered by revision + bootId
   {
     const base = {
