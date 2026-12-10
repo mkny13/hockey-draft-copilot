@@ -133,6 +133,18 @@
   }
 
   /**
+   * How many skater flex slots (starting with UTIL) my roster has consumed:
+   * only C/F/D overflow can occupy UTIL; extra goalies go straight to bench.
+   */
+  function getSkaterFlexUsed(counts, limits) {
+    var used = 0;
+    ['C', 'F', 'D'].forEach(function (p) {
+      used += Math.max(0, ((counts && counts[p]) || 0) - ((limits && limits[p]) || 0));
+    });
+    return used;
+  }
+
+  /**
    * Graded Positional Diminishing Returns Curve
    * - Under starter limit: 1.0 (100% utility)
    * - At starter limit (1st bench): 0.85
@@ -150,6 +162,7 @@
     // old graded discount by overflow count applies.
     var flexTotal = limits.FLEX || 0;
     var flexUsed = getFlexUsed(myRosterCounts, limits);
+    var skaterFlexUsed = getSkaterFlexUsed(myRosterCounts, limits);
 
     // In leagues with C and F slots, all Centers (C) are eligible for Forward (F) slots
     var effectivePositions = positions.slice();
@@ -167,7 +180,7 @@
       if (count < limit) {
         mult = 1.0;
       } else if (flexTotal > 0) {
-        if (p !== 'G' && flexUsed < (limits.UTIL || 0)) mult = 1.0;
+        if (p !== 'G' && flexUsed < flexTotal && skaterFlexUsed < (limits.UTIL || 0)) mult = 1.0;
         else if (flexUsed < flexTotal) mult = BENCH_VALUE;
         else mult = 0.35;
       } else if (flexUsed === 0) {
@@ -193,7 +206,8 @@
    */
   function fillsOnlyUtil(positions, counts, limits) {
     if (!limits || !limits.FLEX || !positions || !positions.length) return false;
-    if (getFlexUsed(counts, limits) >= (limits.UTIL || 0)) return false;
+    if (getFlexUsed(counts, limits) >= limits.FLEX) return false;
+    if (getSkaterFlexUsed(counts, limits) >= (limits.UTIL || 0)) return false;
     var eligible = positions.slice();
     if (eligible.indexOf('C') !== -1 && eligible.indexOf('F') === -1 && limits.F) eligible.push('F');
     return eligible.every(function (p) {
@@ -431,25 +445,26 @@
    * Sort keys are computed in wrapper objects to avoid mutating player rows.
    */
   function rankShortlist(availableRows) {
+    // Players with no open slot (a third goalie, a seventh D once UTIL is used)
+    // are bench-only, and a D whose UTIL value is nil adds nothing: keep both off the list while anyone useful remains.
+    var usefulRows = availableRows.filter(function (p) { return !p.isDiminished && p.adjVorp > 0; });
+    var candidatePool = usefulRows.length ? usefulRows : availableRows;
+
     var bestUrgentVorp = -Infinity;
-    for (var i = 0; i < availableRows.length; i++) {
-      var p = availableRows[i];
+    for (var i = 0; i < candidatePool.length; i++) {
+      var p = candidatePool[i];
       if (p.action !== "WAIT (ADP Safe)" && p.adjVorp > bestUrgentVorp) {
         bestUrgentVorp = p.adjVorp;
       }
     }
 
     var shortlistCandidates = [];
-    for (var j = 0; j < availableRows.length; j++) {
-      var c = availableRows[j];
+    for (var j = 0; j < candidatePool.length; j++) {
+      var c = candidatePool[j];
       if (c.action !== "WAIT (ADP Safe)" || c.adjVorp > bestUrgentVorp) {
         shortlistCandidates.push(c);
       }
     }
-    // Players with no open slot (a third goalie, a seventh D once UTIL is used)
-    // are bench-only, and a D whose UTIL value is nil adds nothing: keep both off the list while anyone useful remains.
-    var usefulCandidates = shortlistCandidates.filter(function (p) { return !p.isDiminished && p.adjVorp > 0; });
-    if (usefulCandidates.length) shortlistCandidates = usefulCandidates;
 
     var wrapped = [];
     for (var m = 0; m < shortlistCandidates.length; m++) {

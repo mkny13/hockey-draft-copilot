@@ -920,6 +920,34 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert(utilRes.shortlist.length > 0, 'Shortlist is non-empty when Open F has positive value');
   assert(utilRes.shortlist.every((c) => c.adjVorp > 0), 'No zero-value or negative-value players on the shortlist when useful players remain');
   console.log('✓ Shortlist omits zero-value players');
+
+  // Bench-only urgent player must not crowd out an ADP-safe useful starter from the shortlist
+  const urgentBenchRows = [
+    { n: 'Urgent G', p: ['G'], vorp: 100, fp: 300, adp: 1, rank: 1 },
+    { n: 'Safe F', p: ['F'], vorp: 20, fp: 257, adp: 200, rank: 2 },
+    { n: 'F Repl', p: ['F'], vorp: 0, fp: 237, adp: 300, rank: 3 }
+  ];
+  const urgentBenchRes = GT.evaluateBoard(urgentBenchRows, {
+    currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {},
+    rosterCounts: { C: 0, F: 0, D: 0, G: 2, total: 2 }, rosterLimits: utilLimits
+  });
+  assert(urgentBenchRes.shortlist.some((c) => c.name === 'Safe F'), 'Useful ADP-safe starter remains on shortlist when only other option is a bench-only goalie');
+  assert(urgentBenchRes.shortlist.every((c) => c.name !== 'Urgent G'), 'Urgent bench-only goalie is excluded from shortlist when a useful starter exists');
+  console.log('✓ Urgent bench-only player does not crowd out ADP-safe starter');
+
+  // Third goalie on bench must not consume UTIL: UTIL remains open for skaters
+  const benchGRows = [
+    { n: 'Util D', p: ['D'], vorp: 92, fp: 260, adp: 200, rank: 1 },
+    { n: 'F Anchor', p: ['C', 'F'], vorp: 0, fp: 237, adp: 200, rank: 2 }
+  ];
+  const benchGRes = GT.evaluateBoard(benchGRows, {
+    currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {},
+    rosterCounts: { C: 2, F: 6, D: 6, G: 3, total: 17 }, rosterLimits: utilLimits
+  });
+  const benchGD = benchGRes.availableRows.find((r) => r.name === 'Util D');
+  assert.strictEqual(benchGD.isDiminished, false, 'UTIL remains open when a 3rd goalie occupies the bench');
+  assert.strictEqual(benchGD.adjVorp, 23, `UTIL-only D with 260 FP and 237 F repl should be valued at 23, got ${benchGD.adjVorp}`);
+  console.log('✓ Bench goalie does not consume UTIL slot');
 }
 
 console.log('ALL GAMETHEORY TESTS PASSED!');
