@@ -185,6 +185,47 @@
     return bestMultiplier > 0 ? bestMultiplier : 1.0;
   }
 
+  /**
+   * True when a player has no starter slot left and would land in the open UTIL
+   * slot. VORP (measured against his own position's replacement) is not the
+   * right value there: UTIL competes with every skater, so he is worth his
+   * fantasy points above a replacement-level forward.
+   */
+  function fillsOnlyUtil(positions, counts, limits) {
+    if (!limits || !limits.FLEX || !positions || !positions.length) return false;
+    if (getFlexUsed(counts, limits) >= (limits.UTIL || 0)) return false;
+    var eligible = positions.slice();
+    if (eligible.indexOf('C') !== -1 && eligible.indexOf('F') === -1 && limits.F) eligible.push('F');
+    return eligible.every(function (p) {
+      return p !== 'G' && ((counts && counts[p]) || 0) >= (limits[p] || 4);
+    });
+  }
+
+  /** Forward replacement level in fantasy points (FP - VORP is constant per position). */
+  function getSkaterReplacement(rows) {
+    var repl = null;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var pos = r.pos || r.p || [];
+      var v = (typeof r.vorp === "number" && !isNaN(r.vorp))
+        ? r.vorp
+        : ((typeof r.rawVorp === "number" && !isNaN(r.rawVorp)) ? r.rawVorp : null);
+      if (!r.fp || v === null || (pos.indexOf('F') === -1 && pos.indexOf('C') === -1)) continue;
+      if (repl === null || r.fp - v > repl) repl = r.fp - v;
+    }
+    return repl;
+  }
+
+  /** Value of a player for my roster now: VORP, or FP over a forward when he would only fill UTIL. */
+  function valueForRoster(positions, rawVorp, fp, counts, limits, mult, skaterRepl) {
+    var base = rawVorp;
+    if (skaterRepl !== null && skaterRepl !== undefined && fp && fillsOnlyUtil(positions, counts, limits)) {
+      var utilValue = fp - skaterRepl;
+      base = rawVorp >= 0 ? Math.max(0, Math.min(rawVorp, utilValue)) : rawVorp;
+    }
+    return discountVorp(base, mult);
+  }
+
   function classifyAction(isDrafted, isMine, survivalOdds, dropoff) {
     if (isMine) return "MY TEAM";
     if (isDrafted) return "DRAFTED";
@@ -365,7 +406,7 @@
     var rawVorp = (typeof r.vorp === "number" && !isNaN(r.vorp))
       ? r.vorp
       : ((typeof r.rawVorp === "number" && !isNaN(r.rawVorp)) ? r.rawVorp : 0);
-    var adjVorp = discountVorp(rawVorp, mult);
+    var adjVorp = valueForRoster(posArray, rawVorp, r.fp, rosterCounts, rosterLimits, mult, ctx.skaterRepl);
 
     var drop = resolveRowDropoff(r, name, isDrafted, dynamicCliffs);
 
@@ -398,17 +439,26 @@
       }
     }
 
-    var wrapped = [];
+    var shortlistCandidates = [];
     for (var j = 0; j < availableRows.length; j++) {
       var c = availableRows[j];
-      if (c.action === "WAIT (ADP Safe)" && c.adjVorp <= bestUrgentVorp) {
-        continue;
+      if (c.action !== "WAIT (ADP Safe)" || c.adjVorp > bestUrgentVorp) {
+        shortlistCandidates.push(c);
       }
-      var gtAdv = (c.gtTradeoff && typeof c.gtTradeoff.netGain === "number") ? c.gtTradeoff.netGain : 0;
+    }
+    // Players with no open slot (a third goalie, a seventh D once UTIL is used)
+    // are bench-only, and a D whose UTIL value is nil adds nothing: keep both off the list while anyone useful remains.
+    var usefulCandidates = shortlistCandidates.filter(function (p) { return !p.isDiminished && p.adjVorp > 0; });
+    if (usefulCandidates.length) shortlistCandidates = usefulCandidates;
+
+    var wrapped = [];
+    for (var m = 0; m < shortlistCandidates.length; m++) {
+      var cand = shortlistCandidates[m];
+      var gtAdv = (cand.gtTradeoff && typeof cand.gtTradeoff.netGain === "number") ? cand.gtTradeoff.netGain : 0;
       var decisive = gtAdv >= 2.0 ? 1 : 0;
-      var score = (c.gtTradeoff && c.gtTradeoff.ev2 ? c.gtTradeoff.ev2 : c.adjVorp) + (1.0 - c.survivalProb) * c.dropoff;
+      var score = (cand.gtTradeoff && cand.gtTradeoff.ev2 ? cand.gtTradeoff.ev2 : cand.adjVorp) + (1.0 - cand.survivalProb) * cand.dropoff;
       wrapped.push({
-        candidate: c,
+        candidate: cand,
         decisive: decisive,
         score: score
       });
@@ -533,12 +583,14 @@
 
     // Dynamic cliffs
     var dynamicCliffs = computeDynamicCliffs(rawAvailable);
+    var skaterRepl = getSkaterReplacement(rows);
 
     // Evaluate rows
     var evalCtx = {
       draftedSet: draftedSet, mineSet: mineSet, rosterCounts: rosterCounts,
       rosterLimits: rosterLimits, mustFill: getMustFillGroups(rosterCounts, rosterLimits),
-      dynamicCliffs: dynamicCliffs, targetTurn: phase.targetTurn, stdDev: stdDev
+      dynamicCliffs: dynamicCliffs, targetTurn: phase.targetTurn, stdDev: stdDev,
+      skaterRepl: skaterRepl
     };
 
     var evaluatedRows = [], availableRows = [];

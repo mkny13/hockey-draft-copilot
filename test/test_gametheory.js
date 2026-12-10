@@ -648,14 +648,19 @@ assert.strictEqual(makarNoOpts.adjVorp, makarNoOpts.rawVorp, 'FLEX path leaves a
 console.log('✓ evaluateBoard() with no roster options takes the FLEX multiplier path, not the legacy curve');
 
 // 18. evaluateBoard()'s default rosterLimits must include UTIL, so the first
-// starter-overflow pick prices at full value (the UTIL slot), not BENCH_VALUE.
+// starter-overflow pick prices at the UTIL slot (not BENCH_VALUE): a forward
+// keeps full rawVorp, while a D is priced by FP over replacement forward rather
+// than BENCH_VALUE (and neither is flagged as diminished).
 const dFullCounts = { C: 2, F: 6, D: 6, G: 2, total: 16 };
 const resOverflowNoOpts = GT.evaluateBoard(rawData.players, {
   currentPick: 40, slot: 5, teams: 8, drafted: {}, mine: {}, rosterCounts: dFullCounts
 });
 const makarOverflowNoOpts = resOverflowNoOpts.availableRows.find((p) => p.name === 'Cale Makar');
-assert.strictEqual(makarOverflowNoOpts.adjVorp, makarOverflowNoOpts.rawVorp, 'With no roster options, the first D overflow past the starter limit must take the UTIL slot at full value, not the BENCH_VALUE discount');
-assert.strictEqual(makarOverflowNoOpts.isDiminished, false, 'The UTIL-slot overflow pick must not be flagged as diminished');
+const kucherovOverflowNoOpts = resOverflowNoOpts.availableRows.find((p) => p.name === 'Nikita Kucherov');
+assert(Math.abs(kucherovOverflowNoOpts.adjVorp - kucherovOverflowNoOpts.rawVorp) < 1e-9, 'With no roster options, the first F overflow past the starter limit must take the UTIL slot at full value, not the BENCH_VALUE discount');
+assert.strictEqual(kucherovOverflowNoOpts.isDiminished, false, 'The UTIL-slot forward overflow pick must not be flagged as diminished');
+assert.strictEqual(makarOverflowNoOpts.isDiminished, false, 'The UTIL-slot D overflow pick must not be flagged as diminished');
+assert(makarOverflowNoOpts.adjVorp < makarOverflowNoOpts.rawVorp, 'A D filling only UTIL is valued by FP over a forward, not raw D VORP');
 console.log('✓ evaluateBoard() default rosterLimits price the first overflow pick at UTIL (full value), not BENCH_VALUE');
 
 // Snake-turn back-to-back picks: on the clock at the turn, the next pick is the very next one
@@ -882,6 +887,39 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert.strictEqual(nullVorpBoard.allRows[0].rawVorp, 0, 'null vorp coerced to 0');
   assert.strictEqual(nullVorpBoard.allRows[0].adjVorp, 0, 'null vorp adjVorp is 0');
   console.log('✓ Bug scan 2026-12 edge-case regression tests pass');
+}
+
+// Sept 20 shortlist fixes (#221: aadee5a, bbda37b)
+{
+  // UTIL is worth FP over a forward, not VORP over a same-position replacement:
+  // with D full and UTIL open, the top D must not outrank a forward on VORP alone
+  const utilLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+  const utilRows = [
+    { n: 'Full D', p: ['D'], vorp: 92, fp: 235, adp: 200, rank: 1 },
+    { n: 'Open F', p: ['F'], vorp: 63, fp: 300, adp: 200, rank: 2 },
+    { n: 'F Anchor', p: ['C', 'F'], vorp: 0, fp: 237, adp: 200, rank: 3 },
+    { n: 'Neg D', p: ['D'], vorp: -10, fp: 220, adp: 200, rank: 4 }
+  ];
+  const utilRes = GT.evaluateBoard(utilRows, { currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 2, F: 2, D: 6, G: 0, total: 10 }, rosterLimits: utilLimits });
+  const utilD = utilRes.availableRows.find((r) => r.name === 'Full D');
+  const utilF = utilRes.availableRows.find((r) => r.name === 'Open F');
+  const utilNegD = utilRes.availableRows.find((r) => r.name === 'Neg D');
+  assert(utilD.adjVorp < 5, `A D filling only UTIL is worth ~FP over a forward (0), got ${utilD.adjVorp}`);
+  assert.strictEqual(utilF.adjVorp, 63, 'A forward with an open F slot keeps his VORP');
+  assert.strictEqual(utilNegD.adjVorp, -10, 'Negative VORP is never raised even when filling only UTIL');
+  const utilOpenD = GT.evaluateBoard(utilRows, { currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 2, F: 2, D: 5, G: 0, total: 9 }, rosterLimits: utilLimits });
+  assert.strictEqual(utilOpenD.availableRows.find((r) => r.name === 'Full D').adjVorp, 92, 'A D with an open D slot keeps his VORP');
+  console.log('✓ UTIL value is FP over a forward, not position VORP');
+
+  // A position with every slot full (2 of 2 G) must not appear on the shortlist
+  const fullG = GT.evaluateBoard(rawData.players, { currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 2, total: 2 }, rosterLimits: utilLimits });
+  assert(fullG.shortlist.length > 0 && fullG.shortlist.every((c) => !c.pos.includes('G')), 'No goalies on the shortlist when both G starters are set');
+  console.log('✓ Shortlist omits bench-only players');
+
+  // Zero-value (and negative-value) players are omitted from the shortlist while useful players remain
+  assert(utilRes.shortlist.length > 0, 'Shortlist is non-empty when Open F has positive value');
+  assert(utilRes.shortlist.every((c) => c.adjVorp > 0), 'No zero-value or negative-value players on the shortlist when useful players remain');
+  console.log('✓ Shortlist omits zero-value players');
 }
 
 console.log('ALL GAMETHEORY TESTS PASSED!');
