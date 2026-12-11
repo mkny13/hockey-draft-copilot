@@ -17,6 +17,8 @@ assert.deepStrictEqual(
   { C: 2, F: 6, D: 6, G: 2, UTIL: 1, BN: 5 },
   'League slots must match the real league (C2 F6 D6 G2 UTIL1 BN5)'
 );
+assert.strictEqual(data.config.scoring.SHP, 0.5, 'Scoring SHP must be 0.5');
+assert.strictEqual(data.config.scoring.GWG, 0.5, 'Scoring GWG must be 0.5');
 console.log('✓ League config');
 
 // Row integrity
@@ -98,6 +100,66 @@ console.log('✓ Extension name lookup matches the board');
     assert(/mock_draft:/.test(r.stderr), `mock_draft ${a.join(' ')} explains the bad argument`);
   }
   console.log('✓ Script input guards (ingest_espn_adp, mock_draft)');
+
+  // rankings.csv importer: parseCsv, convert(), and required-column guard
+  const { parseCsv, convert } = require(path.join(__dirname, '..', 'scripts', 'import_rankings_csv.js'));
+  const fixtureCsv = read('test/fixtures/rankings_sample.csv');
+  const parsed = parseCsv(fixtureCsv);
+  assert.strictEqual(parsed.length, 5, 'parseCsv returns header + 4 rows');
+  assert.strictEqual(parsed[1][3], 'C,LW', 'parseCsv handles quoted comma in Pos');
+  assert.strictEqual(parsed[1][12], 'PP1, C1', 'parseCsv handles quoted comma in Mark');
+  assert.strictEqual(parsed[4][1], 'Skater, Wing', 'parseCsv handles quoted comma in Player');
+
+  const converted = convert(fixtureCsv, data, 'rankings_sample.csv');
+  assert.strictEqual(converted.players.length, 4);
+  assert.strictEqual(converted.config, data.config);
+
+  const [mcd, makar, shest, wing] = converted.players;
+  assert.deepStrictEqual(mcd.p, ['C', 'F'], 'C,LW maps to C/F');
+  assert.strictEqual(mcd.posLabel, 'C/F');
+  assert.strictEqual(mcd.rank, 1);
+  assert.strictEqual(mcd.vorp, 120.5);
+  assert.strictEqual(mcd.fp, 350);
+  assert.strictEqual(mcd.gp, 82);
+  assert.strictEqual(mcd.adp.yahoo, 1.5, 'CSV ADP sets yahoo ADP');
+  assert.strictEqual(mcd.adp.espn, 2.2, 'ESPN ADP carried over from base board');
+  assert.strictEqual(mcd.adp.average, 1.9, 'average ADP carried over from base board');
+
+  assert.deepStrictEqual(makar.p, ['D'], 'D maps to D');
+  assert.strictEqual(makar.posLabel, 'D');
+
+  assert.deepStrictEqual(shest.p, ['G'], 'G maps to G');
+  assert.strictEqual(shest.posLabel, 'G');
+  assert.strictEqual(shest.adp.yahoo, 83.7, 'blank CSV ADP preserves base yahoo ADP');
+  assert.strictEqual(shest.adp.espn, 101.4, 'blank CSV ADP preserves base espn ADP');
+
+  assert.deepStrictEqual(wing.p, ['F'], 'LW wing maps to F');
+  assert.strictEqual(wing.posLabel, 'F');
+  assert.strictEqual(wing.n, 'Skater, Wing');
+  assert.strictEqual(wing.adp.yahoo, 55.4);
+
+  assert.throws(
+    () => convert('Rank,Player,Team,Pos\n1,A,EDM,C\n', data),
+    /VORP/,
+    'convert() throws when required column VORP is missing'
+  );
+
+  const impTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'import-csv-'));
+  try {
+    const importer = path.join(__dirname, '..', 'scripts', 'import_rankings_csv.js');
+    const badCsv = path.join(impTmp, 'bad.csv');
+    fs.writeFileSync(badCsv, 'Rank,Player,Team\n1,Connor McDavid,EDM\n');
+    const r = spawnSync(process.execPath, [importer, badCsv, path.join(impTmp, 'out.json')], { encoding: 'utf8' });
+    assert.notStrictEqual(r.status, 0, 'import_rankings_csv must exit non-zero on missing required columns');
+    assert(/Pos.*VORP|VORP.*Pos|missing required/i.test(r.stderr), `importer explains missing columns: ${r.stderr}`);
+    assert(!fs.existsSync(path.join(impTmp, 'out.json')), 'importer must not write output on invalid CSV');
+
+    const rRoot = spawnSync(process.execPath, [importer, path.join(__dirname, 'fixtures', 'rankings_sample.csv'), boardPath], { encoding: 'utf8' });
+    assert.notStrictEqual(rRoot.status, 0, 'import_rankings_csv must refuse to overwrite draft_data.json');
+  } finally {
+    fs.rmSync(impTmp, { recursive: true, force: true });
+  }
+  console.log('✓ rankings.csv importer (parseCsv, convert, guards)');
 }
 
 console.log('ALL DATA TESTS PASSED!');

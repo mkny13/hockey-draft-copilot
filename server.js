@@ -270,7 +270,7 @@ function makeDefaultState() {
   bumpState();
   return {
     currentPick: 1,
-    slot: 5,
+    slot: 8,
     teams: 8,
     stdDev: 7.0,
     rosterLimits: leagueRosterLimits(),

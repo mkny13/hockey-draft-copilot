@@ -28,7 +28,7 @@ cd hockey-draft-copilot
 
 ### Using it in a draft
 
-1. Set **My Slot** (your draft position) and **Teams** in the header. The default slot of 5 is a placeholder.
+1. Set **My Slot** (your draft position) and **Teams** in the header. The default slot is 8 (the current league); change it for each draft.
 2. Open your ESPN or Yahoo draft room and connect it (below), or enter picks by hand with the **+ Mine** / **Taken** buttons.
 3. When the banner says **ON THE CLOCK**, read the headline and short list. **Undo Pick** and **Reset** fix mistakes.
 
