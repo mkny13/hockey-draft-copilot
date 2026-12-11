@@ -1101,4 +1101,12 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ Room calibration & conditional survival (ported 0418fdf) passes');
 }
 
+// Default slot is 8 when omitted
+{
+  const defaultPhase = GT.evaluateBoard(rawData.players.slice(0, 30), { currentPick: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: { C: 2, F: 6, D: 6, G: 2, FLEX: 6 } });
+  assert.strictEqual(defaultPhase.onTheClock, true, 'Default slot 8 is on the clock at pick 8');
+  assert.strictEqual(defaultPhase.targetTurn, 9, 'Default slot 8 next pick after pick 8 is pick 9');
+  console.log('✓ Default slot is 8 when omitted');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

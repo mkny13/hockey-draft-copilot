@@ -367,7 +367,7 @@
   function computeDraftPhase(options) {
     options = options || {};
     var currentPick = options.currentPick || 1;
-    var slot = options.slot || 5;
+    var slot = options.slot || 8;
     var teams = options.teams || 8;
     var mineSet = options.mine || {};
     var rosterLimits = options.rosterLimits || { C: 3, F: 5, D: 4, G: 2 };
@@ -796,12 +796,12 @@
 
     // Back-to-back: on the clock and the next pick is mine too, so plan both as one
     var pair = null;
-    if (phase.onTheClock && isMyTurn(currentPick + 1, options.slot || 5, options.teams || 8) &&
+    if (phase.onTheClock && isMyTurn(currentPick + 1, options.slot || 8, options.teams || 8) &&
         (!phase.totalPicks || currentPick + 1 <= phase.totalPicks) &&
         (!phase.rosterSize || phase.myPickCount + 2 <= phase.rosterSize)) {
       pair = planBackToBack(availableRows, rosterCounts, rosterLimits, {
         stdDev: stdDev, skaterRepl: skaterRepl,
-        nextTurn: getNextSnakePick(currentPick + 1, options.slot || 5, options.teams || 8),
+        nextTurn: getNextSnakePick(currentPick + 1, options.slot || 8, options.teams || 8),
         calibration: calibration,
         currentPick: currentPick
       });

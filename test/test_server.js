@@ -1215,6 +1215,21 @@ const httpGet = (port, pathName, headers = {}, host = '127.0.0.1') => new Promis
       }
       console.log('✓ getPickHistoryIntegrity ignores invalid pickNumbers in duplicateNames');
     }
+
+    // 4. Fresh server defaults slot to 8
+    {
+      const tmpFresh = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-fresh-'));
+      const freshStateFile = path.join(tmpFresh, 'state.json');
+      const srvFresh = await startServer(freshStateFile);
+      try {
+        const stFresh = await json(fetch(`${srvFresh.base}/api/state`));
+        assert.strictEqual(stFresh.slot, 8, 'Fresh server default slot must be 8');
+      } finally {
+        await terminate(srvFresh.child);
+        fs.rmSync(tmpFresh, { recursive: true, force: true });
+      }
+      console.log('✓ Fresh server default slot is 8');
+    }
   } finally {
     await terminate(child);
     fs.rmSync(tmp, { recursive: true, force: true });
