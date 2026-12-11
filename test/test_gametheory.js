@@ -1019,4 +1019,86 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ No pair plan off a back-to-back; shortlist unchanged');
 }
 
+// Room calibration & conditional survival (ported 0418fdf)
+{
+  const rowAdpOk = (p) => p.adp && p.adp.espn;
+  const calLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+  const zeroCounts = { C: 0, F: 0, D: 0, G: 0, total: 0 };
+
+  assert(GT.pSurvive(60, 50, 10, -20) < GT.pSurvive(60, 50, 10, 0), 'A room that drafts early lowers survival');
+  assert(GT.pSurvive(150, 50, 10, 0, 120) > 0.01, 'A player long overdue is not written off');
+  assert(Math.abs(GT.pSurvive(60, 50, 10) - GT.pSurvive(60, 50, 10, 0, undefined)) < 1e-12);
+  assert.strictEqual(GT.calibrateRoom([{ pickNumber: 1, name: 'Connor McDavid' }], rawData.players), null, 'Too few picks to calibrate');
+
+  const calHistory = rawData.players.slice(20, 60).map((p, i) => ({ pickNumber: 10 + i, name: p.n, isMine: false, pos: p.p }));
+  const cal = GT.calibrateRoom(calHistory, rawData.players);
+  assert(cal && cal.all.mean < 0 && cal.all.sd >= 8, 'Players taken before ADP must give a negative mean');
+  const calRes = GT.evaluateBoard(rawData.players, { currentPick: 61, slot: 8, teams: 8, stdDev: 7, drafted: {}, mine: {}, rosterCounts: zeroCounts, rosterLimits: calLimits, pickHistory: calHistory });
+  const rawRes = GT.evaluateBoard(rawData.players, { currentPick: 61, slot: 8, teams: 8, stdDev: 7, drafted: {}, mine: {}, rosterCounts: zeroCounts, rosterLimits: calLimits });
+  assert(calRes.calibration && rawRes.calibration === null);
+  const later = rawData.players.find((p) => rowAdpOk(p) && p.adp.espn > 75 && p.adp.espn < 95);
+  assert(calRes.availableRows.find((r) => r.name === later.n).survivalProb < rawRes.availableRows.find((r) => r.name === later.n).survivalProb, 'An early-drafting room lowers survival of mid-ADP players');
+
+  // (a) Empty pick history: survival equals main's values (uncalibrated)
+  const emptyHistRes = GT.evaluateBoard(rawData.players, { currentPick: 25, slot: 5, teams: 8, stdDev: 7, drafted: {}, mine: {}, rosterCounts: zeroCounts, rosterLimits: calLimits, pickHistory: [] });
+  const noHistRes = GT.evaluateBoard(rawData.players, { currentPick: 25, slot: 5, teams: 8, stdDev: 7, drafted: {}, mine: {}, rosterCounts: zeroCounts, rosterLimits: calLimits });
+  assert.strictEqual(emptyHistRes.calibration, null);
+  assert.strictEqual(emptyHistRes.availableRows.length, noHistRes.availableRows.length);
+  for (let i = 0; i < emptyHistRes.availableRows.length; i++) {
+    assert.strictEqual(emptyHistRes.availableRows[i].survivalProb, noHistRes.availableRows[i].survivalProb, 'Empty pickHistory must match uncalibrated survival');
+  }
+
+  // (b) Other teams take D ~10 picks before ADP -> D survival drops vs uncalibrated model
+  const dEarlyPlayers = rawData.players.filter((p) => rowAdpOk(p) && p.p[0] === 'D' && p.adp.espn >= 20 && p.adp.espn <= 70).slice(0, 12);
+  const nonDPlayers = rawData.players.filter((p) => rowAdpOk(p) && p.p[0] !== 'D' && p.adp.espn >= 10 && p.adp.espn <= 50).slice(0, 12);
+  const dEarlyHistory = [
+    ...dEarlyPlayers.map((p) => ({ pickNumber: Math.max(1, Math.round(p.adp.espn - 10)), name: p.n, isMine: false, pos: p.p })),
+    ...nonDPlayers.map((p) => ({ pickNumber: Math.round(p.adp.espn), name: p.n, isMine: false, pos: p.p }))
+  ];
+  const dEarlyDrafted = {};
+  dEarlyHistory.forEach((h) => { dEarlyDrafted[h.name] = true; });
+  const dCalRes = GT.evaluateBoard(rawData.players, { currentPick: 52, slot: 5, teams: 8, stdDev: 7, drafted: dEarlyDrafted, mine: {}, rosterCounts: zeroCounts, rosterLimits: calLimits, pickHistory: dEarlyHistory });
+  const dRawRes = GT.evaluateBoard(rawData.players, { currentPick: 52, slot: 5, teams: 8, stdDev: 7, drafted: dEarlyDrafted, mine: {}, rosterCounts: zeroCounts, rosterLimits: calLimits });
+  assert(dCalRes.calibration && dCalRes.calibration.byPos.D.mean < 0, 'Early D picks must yield negative D mean');
+  const targetD = dCalRes.availableRows.find((r) => r.pos[0] === 'D' && r.adp >= 65 && r.adp <= 85);
+  const rawTargetD = dRawRes.availableRows.find((r) => r.name === targetD.name);
+  assert(targetD.survivalProb < rawTargetD.survivalProb, `Early-D room must lower D survival (${targetD.survivalProb} < ${rawTargetD.survivalProb})`);
+
+  // (c) Overdue faller (currentPick well past ADP) still has survival clearly above 0
+  const overdueD = dCalRes.availableRows.find((r) => r.pos[0] === 'D' && r.adp >= 20 && r.adp <= 35);
+  if (overdueD) {
+    assert(overdueD.survivalProb > 0.01, `Overdue faller in evaluateBoard must not be scored ~0 (got ${overdueD.survivalProb})`);
+  }
+  const overdueBoard = [
+    ...rawData.players.slice(0, 25),
+  ];
+  const overdueFaller = overdueBoard.find((p) => rowAdpOk(p) && p.adp.espn < 30);
+  const overdueDrafted = {};
+  rawData.players.slice(25, 50).forEach((p) => { overdueDrafted[p.n] = true; });
+  const overdueHist = rawData.players.slice(25, 50).map((p, i) => ({ pickNumber: 25 + i, name: p.n, isMine: false, pos: p.p }));
+  const overdueRes = GT.evaluateBoard(rawData.players, { currentPick: 120, slot: 8, teams: 8, stdDev: 7, drafted: overdueDrafted, mine: {}, rosterCounts: zeroCounts, rosterLimits: calLimits, pickHistory: overdueHist });
+  const fallerRow = overdueRes.availableRows.find((r) => r.name === overdueFaller.n);
+  assert(fallerRow && fallerRow.survivalProb > 0.01, `Overdue faller (${overdueFaller.n}, ADP ${fallerRow.adp} at pick 120) must have survival > 0.01 (got ${fallerRow && fallerRow.survivalProb})`);
+
+  // (d) User's own picks (isMine: true) do not affect calibration
+  const mineOnlyHist = rawData.players.slice(0, 25).map((p, i) => ({ pickNumber: i + 1, name: p.n, isMine: true, pos: p.p }));
+  assert.strictEqual(GT.calibrateRoom(mineOnlyHist, rawData.players), null, 'User own picks alone must not trigger calibration');
+  const withMineOutliers = calHistory.concat(
+    rawData.players.slice(60, 70).map((p, i) => ({ pickNumber: 200 + i, name: p.n, isMine: true, pos: p.p }))
+  );
+  assert.deepStrictEqual(GT.calibrateRoom(withMineOutliers, rawData.players), cal, 'User own picks must not alter calibration');
+
+  // (e) Comparator and shortlist report identical survival for the same player
+  assert(calRes.topMatchup && calRes.topMatchup.cmp, 'Calibrated board has topMatchup');
+  const shortlistA = calRes.availableRows.find((r) => r.name === calRes.topMatchup.playerA.name);
+  const shortlistB = calRes.availableRows.find((r) => r.name === calRes.topMatchup.playerB.name);
+  assert.strictEqual(calRes.topMatchup.cmp.pSurviveA, shortlistA.survivalProb, 'Comparator pSurviveA must equal shortlist survivalProb');
+  assert.strictEqual(calRes.topMatchup.cmp.pSurviveB, shortlistB.survivalProb, 'Comparator pSurviveB must equal shortlist survivalProb');
+  const directCmp = GT.comparePlayersGameTheory(calRes.shortlist[0], calRes.shortlist[1], null, null, calRes.targetTurn, 7, calRes.availableRows);
+  assert.strictEqual(directCmp.pSurviveA, calRes.shortlist[0].survivalProb, 'Direct comparePlayersGameTheory must use shortlist survivalProb for A');
+  assert.strictEqual(directCmp.pSurviveB, calRes.shortlist[1].survivalProb, 'Direct comparePlayersGameTheory must use shortlist survivalProb for B');
+
+  console.log('✓ Room calibration & conditional survival (ported 0418fdf) passes');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

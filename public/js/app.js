@@ -433,7 +433,8 @@
       drafted: state.drafted,
       mine: state.mine,
       rosterCounts: rosterCounts,
-      rosterLimits: state.rosterLimits
+      rosterLimits: state.rosterLimits,
+      pickHistory: state.pickHistory
     });
 
     renderHeader();
