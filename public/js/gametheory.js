@@ -36,13 +36,20 @@
 
   /**
    * Survival Probability to target turn:
-   * P(Survive) = 1 - NORM.DIST(targetTurn, ADP, std, TRUE)
+   * P(Survive) = 1 - NORM.DIST(targetTurn, ADP + offset, std, TRUE)
+   * When availableAt is provided, conditions on the player still being on the board.
    */
-  function pSurvive(targetPick, adp, std) {
+  function pSurvive(targetPick, adp, std, offset, availableAt) {
     if (!adp || isNaN(adp)) return 0.5;
     std = std || 7.0;
-    var cdf = normalCDF(targetPick, adp, std);
-    return Math.max(0, Math.min(1, 1.0 - cdf));
+    var mu = adp + (offset || 0);
+    var gone = Math.max(0, Math.min(1, 1.0 - normalCDF(targetPick, mu, std)));
+    if (availableAt === undefined) return gone;
+    // Already on the board at availableAt: condition on that. A player long past
+    // his expected slot has shown this room is passing on him.
+    var stillHere = 1.0 - normalCDF(availableAt, mu, std);
+    if (stillHere < 1e-6) return Math.exp(-Math.max(0, targetPick - availableAt) / std);
+    return Math.max(0, Math.min(1, gone / stillHere));
   }
 
   /** ADP number for a player row (live board order: espn, average, yahoo, fantrax), or null. */
@@ -52,6 +59,54 @@
       : row.adp;
     var adpNum = parseFloat(adpVal);
     return isNaN(adpNum) ? null : adpNum;
+  }
+
+  /**
+   * How this room actually drafts versus ADP, learned from the picks so far
+   * (other teams only; my own picks are my choices). Per position group:
+   * mean and spread of (pick - ADP), shrunk toward the room-wide figures so a
+   * few picks at a position do not swing it. Negative mean = taken before ADP.
+   * Returns null until enough picks are in to say anything.
+   */
+  function calibrateRoom(pickHistory, rows) {
+    var byName = {};
+    (rows || []).forEach(function (r) { byName[r.name || r.n] = r; });
+    var all = [];
+    var groups = {};
+    (pickHistory || []).forEach(function (h) {
+      if (h.isMine) return;
+      if (typeof h.pickNumber !== "number" || isNaN(h.pickNumber)) return;
+      var r = byName[h.name];
+      if (!r) return;
+      var adp = resolveAdp(r);
+      if (!adp || adp >= 900) return;
+      var d = h.pickNumber - adp;
+      var g = (r.pos || r.p || [])[0];
+      all.push(d);
+      if (g) (groups[g] = groups[g] || []).push(d);
+    });
+    if (all.length < 20) return null;
+    function stats(x) {
+      var m = x.reduce(function (a, b) { return a + b; }, 0) / x.length;
+      var v = x.reduce(function (a, b) { return a + (b - m) * (b - m); }, 0) / x.length;
+      return { mean: m, variance: v, n: x.length };
+    }
+    var roomStats = stats(all);
+    var K = 8;
+    var calibration = {
+      all: { mean: roomStats.mean, sd: Math.max(8, Math.sqrt(roomStats.variance)), n: roomStats.n },
+      byPos: {}
+    };
+    Object.keys(groups).forEach(function (g) {
+      var st = stats(groups[g]);
+      var w = st.n / (st.n + K);
+      calibration.byPos[g] = {
+        mean: w * st.mean + (1 - w) * roomStats.mean,
+        sd: Math.max(8, Math.sqrt(w * st.variance + (1 - w) * roomStats.variance)),
+        n: st.n
+      };
+    });
+    return calibration;
   }
 
   /**
@@ -414,8 +469,11 @@
 
     var adpNum = resolveAdp(r) || 999;
 
-    var surv = isDrafted ? 0 : pSurvive(targetTurn, adpNum, stdDev);
     var posArray = r.pos || r.p || [];
+    var room = ctx.calibration ? (ctx.calibration.byPos[posArray[0]] || ctx.calibration.all) : null;
+    var surv = isDrafted ? 0 : (room
+      ? pSurvive(targetTurn, adpNum, room.sd, room.mean, ctx.currentPick)
+      : pSurvive(targetTurn, adpNum, stdDev));
     var mult = applyMustFillCap(getDiminishingMultiplier(posArray, rosterCounts, rosterLimits), posArray, mustFill);
     var rawVorp = (typeof r.vorp === "number" && !isNaN(r.vorp))
       ? r.vorp
@@ -466,7 +524,16 @@
     var pool = availableRows.slice().sort(function (a, b) {
       return b.rawVorp - a.rawVorp;
     }).slice(0, 40);
-    var survNext = pool.map(function (p) { return pSurvive(nextTurn, p.adp !== null && p.adp !== undefined ? p.adp : 999, stdDev); });
+    var calibration = ctx.calibration || null;
+    var currentPick = ctx.currentPick;
+    var survNext = pool.map(function (p) {
+      var adp = p.adp !== null && p.adp !== undefined ? p.adp : 999;
+      var pos = p.pos || [];
+      var room = calibration ? (calibration.byPos[pos[0]] || calibration.all) : null;
+      return room
+        ? pSurvive(nextTurn, adp, room.sd, room.mean, currentPick)
+        : pSurvive(nextTurn, adp, stdDev);
+    });
 
     function counted(players) {
       var c = {};
@@ -688,13 +755,14 @@
     // Dynamic cliffs
     var dynamicCliffs = computeDynamicCliffs(rawAvailable);
     var skaterRepl = getSkaterReplacement(rows);
+    var calibration = options.pickHistory ? calibrateRoom(options.pickHistory, rows) : null;
 
     // Evaluate rows
     var evalCtx = {
       draftedSet: draftedSet, mineSet: mineSet, rosterCounts: rosterCounts,
       rosterLimits: rosterLimits, mustFill: getMustFillGroups(rosterCounts, rosterLimits),
       dynamicCliffs: dynamicCliffs, targetTurn: phase.targetTurn, stdDev: stdDev,
-      skaterRepl: skaterRepl
+      skaterRepl: skaterRepl, calibration: calibration, currentPick: currentPick
     };
 
     var evaluatedRows = [], availableRows = [];
@@ -733,7 +801,9 @@
         (!phase.rosterSize || phase.myPickCount + 2 <= phase.rosterSize)) {
       pair = planBackToBack(availableRows, rosterCounts, rosterLimits, {
         stdDev: stdDev, skaterRepl: skaterRepl,
-        nextTurn: getNextSnakePick(currentPick + 1, options.slot || 5, options.teams || 8)
+        nextTurn: getNextSnakePick(currentPick + 1, options.slot || 5, options.teams || 8),
+        calibration: calibration,
+        currentPick: currentPick
       });
       if (pair) {
         shortlist = [pair.first, pair.second].concat(ranked.filter(function (c) {
@@ -761,7 +831,8 @@
       onTheClock: phase.onTheClock,
       targetTurn: phase.rosterComplete ? null : phase.targetTurn,
       currentPick: currentPick, picksUntilTurn: phase.picksUntilTurn,
-      pair: pair
+      pair: pair,
+      calibration: calibration
     };
   }
 
@@ -834,8 +905,8 @@
     var adpA = (playerA.adp === null) ? 999 : (playerA.adp || 100);
     var adpB = (playerB.adp === null) ? 999 : (playerB.adp || 100);
 
-    var pA = pSurvive(targetTurn, adpA, stdDev);
-    var pB = pSurvive(targetTurn, adpB, stdDev);
+    var pA = typeof playerA.survivalProb === "number" ? playerA.survivalProb : pSurvive(targetTurn, adpA, stdDev);
+    var pB = typeof playerB.survivalProb === "number" ? playerB.survivalProb : pSurvive(targetTurn, adpB, stdDev);
 
     // Option 1: Pick B now, gamble on A reaching your next turn
     var evOption1 = vorpB + (pA * vorpA) + ((1.0 - pA) * altVorpA);
@@ -1667,6 +1738,7 @@
   return {
     normalCDF: normalCDF,
     pSurvive: pSurvive,
+    calibrateRoom: calibrateRoom,
     getNextSnakePick: getNextSnakePick,
     getPickDetails: getPickDetails,
     isMyTurn: isMyTurn,
