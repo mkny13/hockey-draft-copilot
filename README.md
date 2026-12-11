@@ -40,6 +40,8 @@ cd hockey-draft-copilot
 
 <img src="docs/screenshots/hud.png" alt="In-room HUD on an ESPN practice draft" width="320">
 
+**Auto-draft (ESPN, opt-in):** the HUD has a "🤖 Auto-draft my picks" checkbox (off by default, remembered). When on, it clicks DRAFT for the top available short-list player, but only when the server says it is your pick **and** ESPN's banner says "You are on the clock", so set your slot in the app first. ESPN's own autopick (fed by your pre-draft rankings) remains the fallback.
+
 After pulling new code, click **Reload** on the extension and refresh the draft tab. A bookmarklet (`public/js/bookmarklet.js`, served in the app's ESPN Sync dialog) is an alternative. The server must be running on `localhost:3333`.
 
 **Data note:** the bundled `draft_data.json` is a **sample board**: real names, teams, positions and ESPN ADP, but synthetic FP/VORP/tier values, so recommendations are illustrative. To get real recommendations, save your own board export (same format, including `config.league.slots`) as `draft_data.local.json` in the repo root. It is gitignored and the server prefers it over the sample. ESPN ADP is refreshable with `node scripts/ingest_espn_adp.js <saved-hashtag-hockey.html>`; the path can instead come from the `HASHTAG_HTML` environment variable.

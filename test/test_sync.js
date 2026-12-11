@@ -122,6 +122,10 @@ function makeWindow(html) {
       origClearTimeout(w.__copilotPendingRetryTimer);
       w.__copilotPendingRetryTimer = null;
     }
+    if (w.__copilotAutoDraftClearTimer) {
+      origClearTimeout(w.__copilotAutoDraftClearTimer);
+      w.__copilotAutoDraftClearTimer = null;
+    }
     if (w.__copilotObserver) {
       w.__copilotObserver.disconnect();
       w.__copilotObserver = null;
@@ -135,8 +139,10 @@ function makeWindow(html) {
   return w;
 }
 
-function runExtension(html) {
+function runExtension(html, stored, opts) {
   const w = makeWindow(html);
+  if (stored) w.chrome.storage.local.get = (k, cb) => cb(stored);
+  if (opts && typeof opts.clockHoldMs === 'number') w.__COPILOT_CLOCK_HOLD_MS = opts.clockHoldMs;
   w.eval(playersData);
   w.eval(contentJs);
   return w;
@@ -1164,6 +1170,106 @@ const names = (w) => w.__posts.map((p) => p.name);
     assert(w.__posts.every((p) => p.name === 'Nathan MacKinnon'), 'Bookmarklet retries failed pick on next scan');
     w.close();
     console.log('✓ Bookmarklet: failed POST is retried on the next scan');
+  }
+
+  // 20. Opt-in auto-draft (ESPN): off by default, persisted in storage, clicks DRAFT once per pick
+  // only when BOTH the server AND ESPN's banner say it is your pick
+  {
+    const ROOM = (banner) => `
+      <div class="banner">${banner}</div>
+      <table class="players-table">
+        <tr id="r1"><td><a>Jason Robertson</a></td><td><button class="Button Button--sm Button--alt ttu Button--draft action-btn">DRAFT</button></td></tr>
+        <tr id="r2"><td><a>Nathan MacKinnon</a></td><td><button class="Button Button--sm Button--alt ttu Button--draft action-btn">DRAFT</button></td></tr>
+      </table>`;
+    const evalMsg = (over) => ({ data: JSON.stringify({ type: 'PICK_MADE', payload: { name: 'X' }, state: { pickHistory: [] },
+      evaluation: Object.assign({ onTheClock: true, draftComplete: false, currentPick: 12, shortlist: [
+        { name: 'Zach Werenski', pos: 'D', survivalProb: 0.4, adjVorp: 170 }, { name: 'Jason Robertson', pos: 'F', survivalProb: 0.9, adjVorp: 140 }, { name: 'Nathan MacKinnon', pos: 'C', survivalProb: 0.5, adjVorp: 130 }] }, over) }) });
+    const run = async (banner, stored, over) => {
+      const w = runExtension(ROOM(banner), stored);
+      w.__clicks = [];
+      w.document.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => w.__clicks.push(b.closest('tr').id)));
+      await waitFor(() => w.__sockets.length >= 1);
+      w.__sockets[0].onmessage(evalMsg(over));
+      await settleScans(w, 4);
+      return w;
+    };
+
+    let w = await run('You are on the clock!', { autoDraft: true });
+    assert.deepStrictEqual(w.__clicks, ['r1'], 'Drafts the top short-list player that is on screen (Werenski is not), once');
+    assert(w.__copilotAutoDraftClearTimer, 'Auto-draft search-clear timer is exposed on window');
+    w.close();
+    assert.strictEqual(w.__copilotAutoDraftClearTimer, null, 'Closing window clears auto-draft timer');
+
+    w = await run('You are on the clock!', {});
+    assert.deepStrictEqual(w.__clicks, [], 'Off by default');
+    const autoBox = w.document.getElementById('copilot-autodraft');
+    assert(autoBox, 'HUD has auto-draft checkbox');
+    assert.strictEqual(autoBox.checked, false, 'Auto-draft checkbox is unchecked by default');
+    let saved = null;
+    w.chrome.storage.local.set = (obj) => { saved = obj; };
+    autoBox.checked = true;
+    autoBox.dispatchEvent(new w.Event('change'));
+    assert.strictEqual(saved && saved.autoDraft, true, 'Toggling auto-draft persists to chrome.storage.local');
+    assert.deepStrictEqual(w.__clicks, ['r1'], 'Enabling auto-draft while on the clock drafts immediately');
+    w.close();
+
+    w = await run("You're on Autopick", { autoDraft: true });
+    assert.deepStrictEqual(w.__clicks, [], 'No click without ESPN\'s own on-the-clock banner');
+    w.close();
+
+    w = await run('You are on the clock!', { autoDraft: true }, { onTheClock: false });
+    assert.deepStrictEqual(w.__clicks, [], 'No click when the server says it is not your pick');
+    w.close();
+    console.log('✓ Extension: auto-draft clicks once, only when enabled and on the clock');
+  }
+
+  // 21. ESPN clock-header pick sync and autopick-off guard
+  {
+    const room = `<div class="on-the-clock">On the Clock: Pick 87</div><button class="Button autopick-btn">DISABLE AUTOPICK</button>`;
+    const send = (w, cur) => w.__sockets[0].onmessage({ data: JSON.stringify({ type: 'SETTINGS_UPDATED', state: { pickHistory: [] },
+      evaluation: { onTheClock: false, draftComplete: false, currentPick: cur, shortlist: [] } }) });
+
+    let w = runExtension(room, { autoDraft: true }, { clockHoldMs: 250 });
+    let clicks = 0;
+    w.document.querySelector('.autopick-btn').addEventListener('click', () => clicks++);
+    await waitFor(() => w.__sockets.length >= 1);
+    send(w, 90);
+    await waitFor(() => w.__posts.some((p) => p.currentPick !== undefined));
+    await settleScans(w, 3);
+    assert.strictEqual(clicks, 1, 'Autopick is switched off once (rate limited)');
+    const fix = w.__posts.filter((p) => p.currentPick !== undefined);
+    assert.deepStrictEqual(fix.map((p) => p.currentPick), [87], 'Drifted server pick (90) is corrected to ESPN\'s pick (87), once');
+    w.close();
+
+    w = runExtension(room, { autoDraft: true }, { clockHoldMs: 250 });
+    await waitFor(() => w.__sockets.length >= 1);
+    send(w, 87);
+    await settle(12, 25);
+    assert.strictEqual(w.__posts.filter((p) => p.currentPick !== undefined).length, 0, 'No correction when the counts agree');
+    w.close();
+
+    w = runExtension(room, {}, { clockHoldMs: 60 });
+    let off = 0;
+    w.document.querySelector('.autopick-btn').addEventListener('click', () => off++);
+    await settleScans(w, 4);
+    assert.strictEqual(off, 0, 'ESPN autopick is left alone when auto-draft is off');
+    w.close();
+    console.log('✓ Extension: pick header corrects the server counter; autopick switched off only when auto-draft is on');
+  }
+
+  // 22. Finished ESPN draft does not re-upload picks after a server reset; manual scan still works
+  {
+    const w = runExtension(`<div class="modal">Your draft is complete!</div><div class="toast"><div>Nathan MacKinnon / COL, F</div><div>R1, P2 - Some Team</div></div>`);
+    await waitFor(() => w.__sockets.length >= 1);
+    await settleScans(w, 4);
+    assert.deepStrictEqual(names(w), [], 'Completed draft page pushes nothing automatically');
+    w.__sockets[0].onmessage({ data: JSON.stringify({ type: 'RESET', payload: { resetId: 42 } }) });
+    await settleScans(w, 4);
+    assert.deepStrictEqual(names(w), [], 'Completed draft page does not re-upload picks after a server reset');
+    w.document.getElementById('copilot-btn-scan').click();
+    assert.deepStrictEqual(names(w), ['Nathan MacKinnon'], 'Manual scan still works');
+    w.close();
+    console.log('✓ Extension: finished draft page does not re-upload picks');
   }
   }
 

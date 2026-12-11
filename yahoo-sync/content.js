@@ -28,6 +28,13 @@
   let lastSyncedPick = "None";
   let currentSessionUrl = window.location.href;
 
+  let autoDraft = false;
+  let latestEval = null;
+  let autoAttempt = { pick: null, count: 0, at: 0 };
+  let autoDraftClearTimer = null;
+  let clockMismatch = { pick: null, since: 0 };
+  let lastAutopickOff = 0;
+
   let wsClient = null;
   let wsReconnectTimer = null;
 
@@ -96,7 +103,11 @@
   function handleServerWsMessage(data) {
     if (!data || !data.type) return;
 
-    if (data.evaluation) renderEvaluation(data.evaluation);
+    if (data.evaluation) {
+      renderEvaluation(data.evaluation);
+      latestEval = data.evaluation;
+      maybeAutoDraft();
+    }
 
     // Every broadcast (not just INIT_STATE) carries the full current pickHistory;
     // keep the reconciliation snapshot fresh so Deep Scan compares against live state.
@@ -173,6 +184,12 @@
       pendingRetryTimer = null;
       if (typeof window !== "undefined") window.__copilotPendingRetryTimer = null;
     }
+    if (autoDraftClearTimer) {
+      clearTimeout(autoDraftClearTimer);
+      autoDraftClearTimer = null;
+      if (typeof window !== "undefined") window.__copilotAutoDraftClearTimer = null;
+    }
+    autoAttempt = { pick: null, count: 0, at: 0 };
     retryBackoffMs = 1000;
     lastInitStatePickHistory = [];
     renderIntegrityWarning({ ok: true });
@@ -332,6 +349,9 @@
             <button id="copilot-quick-send" class="hud-btn primary" style="padding:4px 8px;">Add</button>
           </div>
         </div>
+        <label style="display:flex; align-items:center; gap:6px; margin-top:10px; font-size:11px; color:#c9d1d9; cursor:pointer;" title="When it is your turn, click DRAFT for the top available short-list player">
+          <input type="checkbox" id="copilot-autodraft"> 🤖 Auto-draft my picks (ESPN)
+        </label>
         <div id="hud-status-msg" style="font-size:10px; color:#8b949e; margin-top:6px; min-height:14px;"></div>
         <div class="hud-section">
           <div id="hud-headline" class="hud-headline">Waiting for Co-Pilot...</div>
@@ -397,6 +417,17 @@
       });
     }
 
+    const autoBox = document.getElementById("copilot-autodraft");
+    if (autoBox) {
+      autoBox.checked = autoDraft;
+      autoBox.addEventListener("change", () => {
+        autoDraft = autoBox.checked;
+        try { chrome.storage.local.set({ autoDraft }); } catch (e) {}
+        setHudMsg(autoDraft ? "Auto-draft ON: will click DRAFT when you are on the clock." : "Auto-draft off.", autoDraft ? "#d29922" : "#8b949e");
+        if (autoDraft) maybeAutoDraft();
+      });
+    }
+
     const quickInput = document.getElementById("copilot-quick-input");
     const quickSend = document.getElementById("copilot-quick-send");
     function handleQuickSend() {
@@ -440,7 +471,10 @@
 
   // 3. Storage & Background Connection Handlers
   if (chrome && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get(["syncUrl", "status"], (data) => {
+    chrome.storage.local.get(["syncUrl", "status", "autoDraft"], (data) => {
+      autoDraft = !!(data && data.autoDraft);
+      const box = document.getElementById("copilot-autodraft");
+      if (box) box.checked = autoDraft;
       if (data && data.syncUrl !== undefined) {
         syncBaseUrl = validateSyncUrl(data.syncUrl);
         syncWsUrl = syncBaseUrl.replace(/^http/, "ws");
@@ -894,6 +928,8 @@
     if (typeof window !== "undefined") {
       window.__copilotScanCount = (window.__copilotScanCount || 0) + 1;
     }
+    // A finished draft left open in another tab must not re-upload its picks after a server reset
+    if (!isManual && isEspn && /your draft is complete/i.test(document.body ? document.body.textContent : "")) return [];
     const toastPicks = scanNotificationToasts();
     const boardPicks = scanBoardAndHistory();
     const allFound = [].concat(toastPicks, boardPicks);
@@ -902,6 +938,123 @@
       console.log(`[Draft Co-Pilot] Manual scan found ${allFound.length} new picks:`, allFound);
     }
     return allFound;
+  }
+
+  // 12. Opt-in auto-draft & ESPN clock/autopick sync (ESPN only).
+  // Fires only when BOTH the server says it is your pick AND ESPN's own banner says
+  // "You are on the clock", so a wrong draft slot in the app cannot make it pick for someone else.
+  // One attempt per pick number, at most two tries.
+  const DRAFT_BTN = "button.action-btn.Button--draft";
+  const normName = (s) => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+
+  function setHudMsg(text, color) {
+    const el = document.getElementById("hud-status-msg");
+    if (el) { el.textContent = text; el.style.color = color || "#8b949e"; }
+  }
+
+  function espnOnTheClock() {
+    return /you are on the clock/i.test(document.body ? document.body.textContent : "");
+  }
+
+  // The row's own DRAFT button: nearest ancestor holding exactly one of them and a player link
+  function findDraftButton(name) {
+    const want = normName(name);
+    const buttons = document.querySelectorAll(DRAFT_BTN);
+    for (let i = 0; i < buttons.length; i++) {
+      let row = buttons[i].parentElement;
+      while (row && row.querySelectorAll(DRAFT_BTN).length === 1) {
+        const link = row.querySelector("a");
+        if (link) {
+          if (normName(link.textContent) === want) return buttons[i];
+          break;
+        }
+        row = row.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function setPlayerSearch(value) {
+    const input = document.querySelector("input[placeholder='Player Name']");
+    if (!input) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
+
+  // ESPN's own "On the Clock: Pick N" header is the authority on the pick number. The server's
+  // running counter can drift (missed or duplicated picks), which would hide your turn, so correct
+  // it once the disagreement has lasted long enough that in-flight picks have landed.
+  function syncClockPick() {
+    if (!isEspn || !latestEval) return;
+    const el = document.querySelector(".on-the-clock");
+    const m = el && el.textContent.match(/pick\s*(\d+)/i);
+    if (!m) return;
+    const n = parseInt(m[1], 10);
+    if (latestEval.currentPick === n) { clockMismatch = { pick: null, since: 0 }; return; }
+    const now = Date.now();
+    if (clockMismatch.pick !== n) { clockMismatch = { pick: n, since: now }; return; }
+    const holdMs = (typeof window !== "undefined" && typeof window.__COPILOT_CLOCK_HOLD_MS === "number" && Number.isFinite(window.__COPILOT_CLOCK_HOLD_MS) && window.__COPILOT_CLOCK_HOLD_MS >= 0)
+      ? window.__COPILOT_CLOCK_HOLD_MS
+      : 4000;
+    if (now - clockMismatch.since < holdMs) return;
+    clockMismatch = { pick: null, since: 0 };
+    console.log(`[Draft Co-Pilot] Server pick ${latestEval.currentPick} != ESPN pick ${n}; correcting.`);
+    fetch(`${syncBaseUrl}/api/settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPick: n })
+    }).catch(() => {});
+  }
+
+  // ESPN re-enables Autopick for you whenever a clock lapses, and it then drafts before the engine can.
+  function keepEspnAutopickOff() {
+    if (!autoDraft || !isEspn) return;
+    const btn = document.querySelector("button.autopick-btn");
+    if (!btn || !/disable autopick/i.test(btn.textContent) || Date.now() - lastAutopickOff < 5000) return;
+    lastAutopickOff = Date.now();
+    btn.click();
+    setHudMsg("Auto-draft: turned ESPN autopick off so the engine picks.", "#d29922");
+  }
+
+  function maybeAutoDraft() {
+    if (!autoDraft || !isEspn || !latestEval || !latestEval.onTheClock || latestEval.draftComplete) return;
+    if (!espnOnTheClock()) return;
+    const targets = (latestEval.shortlist || []).map((p) => p.name);
+    if (targets.length === 0) return;
+
+    const now = Date.now();
+    if (autoAttempt.pick !== latestEval.currentPick) autoAttempt = { pick: latestEval.currentPick, count: 0, at: 0 };
+    if (autoAttempt.count >= 2 || now - autoAttempt.at < 3000) return;
+
+    // Top short-list player whose row is on screen; otherwise search for the top one and retry next tick
+    let name = null, button = null;
+    for (let i = 0; i < targets.length && !button; i++) {
+      button = findDraftButton(targets[i]);
+      if (button) name = targets[i];
+    }
+    if (!button) {
+      if (setPlayerSearch(targets[0])) setHudMsg(`Auto-draft: searching for ${targets[0]}...`, "#58a6ff");
+      return;
+    }
+
+    autoAttempt.count++;
+    autoAttempt.at = now;
+    console.log(`[Draft Co-Pilot] Auto-draft pick ${latestEval.currentPick}: ${name}`);
+    setHudMsg(`Auto-draft: drafting ${name} (pick ${latestEval.currentPick}).`, "#3fb950");
+    button.click();
+    if (autoDraftClearTimer) {
+      clearTimeout(autoDraftClearTimer);
+      autoDraftClearTimer = null;
+      if (typeof window !== "undefined") window.__copilotAutoDraftClearTimer = null;
+    }
+    autoDraftClearTimer = setTimeout(() => {
+      autoDraftClearTimer = null;
+      if (typeof window !== "undefined") window.__copilotAutoDraftClearTimer = null;
+      setPlayerSearch("");
+    }, 1500);
+    if (typeof window !== "undefined") window.__copilotAutoDraftClearTimer = autoDraftClearTimer;
   }
 
   // 10. Session / URL Change Tracker
@@ -924,6 +1077,9 @@
     if (!scanTimer && (Date.now() - lastScanTime >= scanIntervalMs)) {
       scanAndSyncAllPicks(false);
     }
+    syncClockPick();
+    keepEspnAutopickOff();
+    maybeAutoDraft();
   }, scanIntervalMs);
 
   // The draft timer mutates the page every second: coalesce scans instead of running one per mutation
