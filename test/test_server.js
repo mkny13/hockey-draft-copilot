@@ -146,6 +146,41 @@ const httpGet = (port, pathName, headers = {}, host = '127.0.0.1') => new Promis
   req.end();
 });
 
+const PUBLIC_DIR = path.join(ROOT, 'public');
+
+function parseLocalAssetPaths(html) {
+  const paths = new Set();
+  const tagPattern = /<(link|script)\b[^>]*>/gi;
+  let match;
+  while ((match = tagPattern.exec(html)) !== null) {
+    const tag = match[0];
+    const name = match[1].toLowerCase();
+    const href = /\bhref\s*=\s*["']([^"']*)["']/i.exec(tag);
+    const src = /\bsrc\s*=\s*["']([^"']*)["']/i.exec(tag);
+    if (name === 'script') {
+      if (src) paths.add(src[1]);
+      continue;
+    }
+    const rel = /\brel\s*=\s*["']([^"']*)["']/i.exec(tag);
+    if (rel && /\bstylesheet\b/i.test(rel[1]) && href) paths.add(href[1]);
+  }
+  return paths;
+}
+
+function normalizeAssetPath(raw) {
+  if (!raw) return null;
+  if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(raw)) return null;
+  if (/^(?:data|javascript|mailto|blob):/i.test(raw)) return null;
+  if (raw.startsWith('#')) return null;
+  try {
+    const url = new URL(raw, 'http://localhost/');
+    if (url.origin !== 'http://localhost') return null;
+    return decodeURIComponent(url.pathname);
+  } catch (_) {
+    return null;
+  }
+}
+
 (async () => {
   let tmp = null;
   try {
@@ -213,6 +248,58 @@ const httpGet = (port, pathName, headers = {}, host = '127.0.0.1') => new Promis
         fs.rmSync(tmpHost, { recursive: true, force: true });
       }
       console.log('✓ Host binding: listens on 127.0.0.1 by default and on HOST when set');
+
+    // Static asset gate: every local CSS/JS reference in the served index.html must be served by the
+    // real server from public/ with 200, a correct content type, and a byte-identical body.
+    {
+      const indexFile = path.join(PUBLIC_DIR, 'index.html');
+      const indexBuffer = fs.readFileSync(indexFile);
+
+      const pageRes = await fetch(`${base}/`);
+      assert.strictEqual(pageRes.status, 200, 'GET / returns 200');
+      assert.match(pageRes.headers.get('content-type') || '', /^text\/html/i, 'GET / returns text/html');
+      const pageBuffer = Buffer.from(await pageRes.arrayBuffer());
+      assert.strictEqual(Buffer.compare(pageBuffer, indexBuffer), 0, 'GET / body is byte-identical to public/index.html');
+
+      const localAssets = new Set();
+      for (const raw of parseLocalAssetPaths(pageBuffer.toString('utf8'))) {
+        const assetPath = normalizeAssetPath(raw);
+        if (assetPath) localAssets.add(assetPath);
+      }
+
+      const referenced = [...localAssets].sort();
+      assert(referenced.includes('/css/style.css'), 'index.html must reference /css/style.css');
+      assert(referenced.includes('/js/gametheory.js'), 'index.html must reference /js/gametheory.js');
+      assert(referenced.includes('/js/app.js'), 'index.html must reference /js/app.js');
+
+      const assetPaths = [...new Set(['/js/bookmarklet.js', ...referenced])].sort();
+      assert(assetPaths.includes('/js/bookmarklet.js'), 'the asset list must include /js/bookmarklet.js');
+
+      for (const assetPath of assetPaths) {
+        const filePath = path.resolve(PUBLIC_DIR, `.${assetPath}`);
+        assert(filePath.startsWith(PUBLIC_DIR + path.sep), `Served asset ${assetPath} stays under public/`);
+        assert(fs.existsSync(filePath), `Served asset ${assetPath} exists under public/`);
+        const fileBuffer = fs.readFileSync(filePath);
+
+        const assetRes = await fetch(`${base}${assetPath}`);
+        assert.strictEqual(assetRes.status, 200, `GET ${assetPath} returns 200`);
+        const contentType = assetRes.headers.get('content-type') || '';
+        if (assetPath.endsWith('.css')) {
+          assert.match(contentType, /^text\/css/i, `GET ${assetPath} returns text/css (got ${contentType})`);
+        } else if (assetPath.endsWith('.js')) {
+          assert.match(contentType, /javascript/i, `GET ${assetPath} returns a JavaScript content type (got ${contentType})`);
+        } else {
+          assert.fail(`Unexpected asset extension for ${assetPath}`);
+        }
+        assert.strictEqual(
+          Buffer.compare(Buffer.from(await assetRes.arrayBuffer()), fileBuffer),
+          0,
+          `GET ${assetPath} body is byte-identical to ${path.relative(ROOT, filePath)}`
+        );
+      }
+
+      console.log(`✓ Static asset gate: GET / plus ${assetPaths.length} local asset(s) served with 200, correct content type, and public/ bodies`);
+    }
 
     // League limits come from draft_data.json config
     let st = await json(fetch(`${base}/api/state`));
