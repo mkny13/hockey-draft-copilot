@@ -50,6 +50,13 @@ the tool errors with the URL and status. MoneyPuck per-game data is fetched only
 `npm test` at the repo root runs `test/test_mcp.js` offline from `test/fixtures/mcp/`. No
 install in `mcp/` is needed for it.
 
+To verify the stdio server boots against the installed SDK and registers every tool in
+`mcp/lib/tools.js` (requires `cd mcp && npm install` or `npm ci --prefix mcp`):
+
+```bash
+npm run smoke:mcp
+```
+
 ## Attribution and terms
 
 Expected-goals data comes from [MoneyPuck.com](https://moneypuck.com) and is free for

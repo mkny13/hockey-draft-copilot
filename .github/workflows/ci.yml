@@ -18,4 +18,6 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - run: npm test
+      - run: npm ci --prefix mcp
+      - run: npm run smoke:mcp
       - run: node scripts/smoke_extension.js

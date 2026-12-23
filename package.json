@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "node scripts/run_tests.js",
-    "test:quick": "node test/test_gametheory.js && node test/test_data.js"
+    "test:quick": "node test/test_gametheory.js && node test/test_data.js",
+    "smoke:mcp": "node scripts/smoke_mcp.js"
   },
   "dependencies": {
     "express": "^5.3.0",
