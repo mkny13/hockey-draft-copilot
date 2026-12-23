@@ -11,12 +11,17 @@ const WebSocket = require('ws');
 const ROOT = path.join(__dirname, '..');
 
 const activeChildren = new Set();
+const activeProcessGroups = new Set();
 
 function killAllActiveChildren() {
   for (const c of activeChildren) {
     try { c.kill('SIGKILL'); } catch (_) {}
   }
   activeChildren.clear();
+  for (const pid of activeProcessGroups) {
+    try { process.kill(-pid, 'SIGKILL'); } catch (_) {}
+  }
+  activeProcessGroups.clear();
 }
 
 process.on('exit', killAllActiveChildren);
@@ -46,6 +51,20 @@ function terminate(child) {
     const t = setTimeout(() => resolve(), 1000);
     child.on('exit', () => { clearTimeout(t); resolve(); });
     try { child.kill('SIGKILL'); } catch (_) { clearTimeout(t); resolve(); }
+  });
+}
+
+function terminateProcessGroup(child) {
+  if (!child || !child.pid) return Promise.resolve();
+  activeProcessGroups.delete(child.pid);
+  if (child.exitCode !== null) {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (_) {}
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(), 1000);
+    child.on('exit', () => { clearTimeout(t); resolve(); });
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { clearTimeout(t); resolve(); }
   });
 }
 
@@ -1316,6 +1335,87 @@ function normalizeAssetPath(raw) {
         fs.rmSync(tmpFresh, { recursive: true, force: true });
       }
       console.log('✓ Fresh server default slot is 8');
+    }
+
+    // 5. start.sh launcher smoke test (with PATH-stubbed open, free PORT, temp DRAFT_STATE_FILE)
+    {
+      const tmpStart = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-startsh-'));
+      const startStateFile = path.join(tmpStart, 'state.json');
+      const openRecordFile = path.join(tmpStart, 'open-url.txt');
+      const openStubPath = path.join(tmpStart, 'open');
+      fs.writeFileSync(
+        openStubPath,
+        `#!/usr/bin/env sh\nprintf '%s\\n' "$1" > "${openRecordFile}.part" && mv "${openRecordFile}.part" "${openRecordFile}"\n`,
+        { mode: 0o755 }
+      );
+      fs.chmodSync(openStubPath, 0o755);
+
+      const startPort = await freePort();
+      const startEnv = Object.assign({}, process.env, {
+        PORT: String(startPort),
+        DRAFT_STATE_FILE: startStateFile,
+        PATH: `${tmpStart}${path.delimiter}${process.env.PATH || ''}`
+      });
+      delete startEnv.HOST;
+
+      let startStdout = '';
+      let startStderr = '';
+      let startExited = false;
+      let startExitCode = null;
+      const startChild = spawn(path.join(ROOT, 'start.sh'), [], {
+        cwd: ROOT,
+        env: startEnv,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      activeProcessGroups.add(startChild.pid);
+      startChild.stdout.on('data', (d) => { startStdout += d.toString(); });
+      startChild.stderr.on('data', (d) => { startStderr += d.toString(); });
+      startChild.on('exit', (code) => {
+        startExited = true;
+        startExitCode = code;
+      });
+
+      try {
+        const startBase = `http://localhost:${startPort}`;
+        const serverDeadline = Date.now() + 20000;
+        let serverReady = false;
+        while (Date.now() < serverDeadline) {
+          if (startExited) {
+            throw new Error(
+              `start.sh exited prematurely (code: ${startExitCode}):\nstdout: ${startStdout}\nstderr: ${startStderr}`
+            );
+          }
+          try {
+            const res = await fetch(`${startBase}/api/state`, { signal: AbortSignal.timeout(250) });
+            if (res.status === 200) {
+              const st = await res.json();
+              assert.strictEqual(st.slot, 8, 'start.sh server returned expected initial state');
+              serverReady = true;
+              break;
+            }
+          } catch (_) {
+            // Still running test:quick or starting server.js
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        assert(serverReady, `start.sh server did not answer 200 within 20s:\nstdout: ${startStdout}\nstderr: ${startStderr}`);
+
+        const openDeadline = Date.now() + 5000;
+        let recordedUrl = null;
+        while (Date.now() < openDeadline) {
+          if (fs.existsSync(openRecordFile)) {
+            recordedUrl = fs.readFileSync(openRecordFile, 'utf8').trim();
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.strictEqual(recordedUrl, 'http://localhost:3333', 'open stub must be called with http://localhost:3333');
+      } finally {
+        await terminateProcessGroup(startChild);
+        fs.rmSync(tmpStart, { recursive: true, force: true });
+      }
+      console.log('✓ start.sh launches server (200 /api/state) and invokes open stub');
     }
   } finally {
     await terminate(child);
