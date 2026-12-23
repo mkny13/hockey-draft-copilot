@@ -7,7 +7,7 @@ tool for any season MoneyPuck covers, with no fantasy scoring. Design: [docs/nhl
 ## Install and register
 
 ```bash
-cd mcp && npm install
+npm install --prefix mcp
 claude mcp add nhl-stats -- node mcp/server.js
 ```
 
@@ -51,7 +51,8 @@ the tool errors with the URL and status. MoneyPuck per-game data is fetched only
 install in `mcp/` is needed for it.
 
 To verify the stdio server boots against the installed SDK and registers every tool in
-`mcp/lib/tools.js` (requires `cd mcp && npm install` or `npm ci --prefix mcp`):
+`mcp/lib/tools.js`, run `npm run smoke:mcp` from the repo root (requires `npm install --prefix mcp`
+or `npm ci --prefix mcp`):
 
 ```bash
 npm run smoke:mcp
