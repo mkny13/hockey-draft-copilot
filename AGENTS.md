@@ -18,6 +18,7 @@ npm run test:quick   # engine + data only
 
 - Runs sequentially via `scripts/run_tests.js` with Node.js built-in `assert`; `jsdom` is the only dev dependency. Supports subsets (`node scripts/run_tests.js <files>`), per-file timing, slow test warnings (`TEST_SLOW_MS`), and per-file timeouts (`TEST_TIMEOUT_MS`, default 120000ms). Full suite covers `test/test_gametheory.js`, `test/test_data.js`, `test/test_server.js`, `test/test_sync.js`, `test/test_app.js`, `test/test_mock_draft.js`, `test/test_docs.js`, `test/test_mcp.js` (the `mcp/lib/` NHL stats MCP logic, offline from `test/fixtures/mcp/`), `test/test_live_data_guard.js` (the live-data guard: server pick ingestion against a synthetic draft state — canonical-name matching, duplicate rejection, pick-number contiguity, `pickHistoryIntegrity` accuracy, and `/api/repair-pick` backfill without advancing `currentPick`; the matching draft-room fixture, a wrapper holding the Available Players list, lives in `test/test_sync.js`), and `test/test_runner.js` (the runner guards: leaked handles, leftover temp/repo files and timing-budget overruns, against throwaway fixture test files; also checks `test/timing_budget.json` covers every test file and every `HANDLE_LEAK_ALLOWLIST` entry has a reason), and `test/test_dependencies.js` (dependency vetting guard: verifies all non-baseline lockfile packages match `docs/dependency-vetting.json`, validates UTC version publication dates rather than package creation dates, and asserts zero advisories on vetted packages via programmatic `npm audit`).
 - Strategy check: `node scripts/mock_draft.js --slots 1-8 --sims 12` (engine vs a pure-ADP drafter). Rerun it after any change to `gametheory.js` decision logic; `test/test_mock_draft.js` guards the basics.
+- Extension smoke check (requires Chrome/Chromium, not part of `npm test`): `node scripts/smoke_extension.js` (loads `yahoo-sync/` unpacked via CDP, verifies the service worker starts, and opens `popup.html`).
 - Tests never read the live `draft_state.json` (the server tests use a temp file via `DRAFT_STATE_FILE`).
 
 ## Verifying a change
@@ -71,6 +72,7 @@ npm run test:quick   # engine + data only
 - `scripts/run_tests.js`: sequential test runner with per-file timing, per-file timeout (`TEST_TIMEOUT_MS`), slow budget warnings (`TEST_SLOW_MS`), and summary reporting.
 - `scripts/ingest_espn_adp.js`: ESPN ADP updater (Hashtag Hockey only; input is a saved-HTML path argument or the `HASHTAG_HTML` env var; rejects values that are not plain one-decimal numbers).
 - `scripts/mock_draft.js`: seeded mock drafts and Monte Carlo of the engine vs an ADP drafter.
+- `scripts/smoke_extension.js`: real-browser Chrome DevTools Protocol smoke check for `yahoo-sync/` (loads unpacked via `Extensions.loadUnpacked`, verifies the service worker registers, and opens `popup.html` with zero uncaught exceptions).
 - `start.sh`: Executable startup script that installs dependencies, runs tests, starts the server, and opens `http://localhost:3333`.
 
 ## Conventions
