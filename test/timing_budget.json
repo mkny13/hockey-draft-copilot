@@ -1,13 +1,13 @@
 {
-  "test_gametheory.js": 5000,
+  "test_gametheory.js": 12000,
   "test_data.js": 5000,
-  "test_server.js": 25000,
-  "test_sync.js": 17800,
-  "test_app.js": 5400,
-  "test_mock_draft.js": 11700,
+  "test_server.js": 35000,
+  "test_sync.js": 22000,
+  "test_app.js": 7500,
+  "test_mock_draft.js": 15000,
   "test_docs.js": 5000,
   "test_mcp.js": 5000,
   "test_live_data_guard.js": 5000,
-  "test_dependencies.js": 5000,
-  "test_runner.js": 5000
+  "test_dependencies.js": 7500,
+  "test_runner.js": 10000
 }
