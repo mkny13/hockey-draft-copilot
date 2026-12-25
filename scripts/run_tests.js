@@ -73,7 +73,7 @@ function stripLeakSentinel(text) {
 
 function gitStatusSnapshot(repoRoot) {
   try {
-    const out = execFileSync('git', ['status', '--porcelain'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = execFileSync('git', ['status', '--no-optional-locks', '--porcelain'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     return out.split('\n').filter(Boolean);
   } catch (_) {
     return [];
@@ -166,11 +166,22 @@ function resolveTestFile(file, repoRoot) {
   return path.resolve(repoRoot, 'test', file);
 }
 
+function resolveJobs(optionJobs) {
+  const raw = optionJobs !== undefined ? optionJobs : process.env.TEST_JOBS;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    const parsed = parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const cpus = Array.isArray(os.cpus()) ? os.cpus().length : 1;
+  return Math.min(4, Math.max(1, cpus));
+}
+
 function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
   return new Promise((resolve) => {
     const filePath = resolveTestFile(file, repoRoot);
     const fileLabel = path.basename(file);
     const startTime = Date.now();
+    const bufferOutput = Boolean(opts.bufferOutput);
     let timedOut = false;
     let timer = null;
     let forceKillTimer = null;
@@ -180,7 +191,15 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
     const removePrivateTmp = () => fs.rmSync(privateTmp, { recursive: true, force: true });
     const before = snapshotState(repoRoot, privateTmp);
     let stderrText = '';
+    const stdoutChunks = [];
+    const stderrVisibleChunks = [];
     const spawnArgs = opts.preloadPath ? ['--require', opts.preloadPath, filePath] : [filePath];
+
+    const flushBufferedOutput = () => {
+      if (!bufferOutput) return;
+      if (stdoutChunks.length) process.stdout.write(Buffer.concat(stdoutChunks));
+      if (stderrVisibleChunks.length) process.stderr.write(stderrVisibleChunks.join(''));
+    };
 
     const child = spawn(process.execPath, spawnArgs, {
       cwd: repoRoot,
@@ -189,13 +208,24 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
     });
 
     child.stdout.on('data', (chunk) => {
-      process.stdout.write(chunk);
+      if (bufferOutput) {
+        stdoutChunks.push(chunk);
+      } else {
+        process.stdout.write(chunk);
+      }
     });
 
     child.stderr.on('data', (chunk) => {
-      stderrText += chunk.toString();
-      const visible = stripLeakSentinel(chunk.toString());
-      if (visible) process.stderr.write(visible);
+      const str = chunk.toString();
+      stderrText += str;
+      const visible = stripLeakSentinel(str);
+      if (visible) {
+        if (bufferOutput) {
+          stderrVisibleChunks.push(visible);
+        } else {
+          process.stderr.write(visible);
+        }
+      }
     });
 
     timer = setTimeout(() => {
@@ -216,6 +246,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
           settled = true;
           cleanup();
           removePrivateTmp();
+          flushBufferedOutput();
           const elapsedMs = Date.now() - startTime;
           console.error(`\nTIMEOUT: ${fileLabel} exceeded ${timeoutMs}ms limit`);
           resolve({
@@ -243,7 +274,6 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
       let outcome;
       if (timedOut) {
         outcome = 'timeout';
-        console.error(`\nTIMEOUT: ${fileLabel} exceeded ${timeoutMs}ms limit`);
       } else if (code === 0) {
         outcome = 'pass';
       } else {
@@ -262,6 +292,10 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
       });
       outcome = classified.outcome;
       removePrivateTmp();
+      flushBufferedOutput();
+      if (timedOut) {
+        console.error(`\nTIMEOUT: ${fileLabel} exceeded ${timeoutMs}ms limit`);
+      }
       for (const note of classified.notes) {
         console.error(`${note.startsWith('WARNING') ? '' : 'GUARD: '}${note}`);
       }
@@ -279,6 +313,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
       settled = true;
       cleanup();
       removePrivateTmp();
+      flushBufferedOutput();
 
       const elapsedMs = Date.now() - startTime;
       console.error(`Failed to start ${fileLabel}: ${err.message}`);
@@ -302,8 +337,10 @@ async function runTests(files, options = {}) {
     : DEFAULT_SLOW_MS;
 
   const targetFiles = (files && files.length > 0) ? files : TEST_FILES;
+  const jobs = resolveJobs(options.jobs);
+  const bufferOutput = jobs > 1;
   const totalStartTime = Date.now();
-  const results = [];
+  const results = new Array(targetFiles.length);
 
   const budgetOff = options.budgetOff !== undefined ? options.budgetOff : process.env.TEST_BUDGET === 'off';
   const budget = options.budget || (budgetOff ? {} : loadBudget());
@@ -312,15 +349,21 @@ async function runTests(files, options = {}) {
   fs.writeFileSync(preloadPath, leakPreloadSource());
 
   try {
-    for (const file of targetFiles) {
-      const res = await runTestFile(file, repoRoot, timeoutMs, slowMs, {
-        preloadPath,
-        budget,
-        budgetOff,
-        allowlist: options.allowlist,
-      });
-      results.push(res);
+    let nextIndex = 0;
+    const workerCount = Math.min(jobs, targetFiles.length);
+    async function worker() {
+      while (nextIndex < targetFiles.length) {
+        const idx = nextIndex++;
+        results[idx] = await runTestFile(targetFiles[idx], repoRoot, timeoutMs, slowMs, {
+          preloadPath,
+          budget,
+          budgetOff,
+          allowlist: options.allowlist,
+          bufferOutput,
+        });
+      }
     }
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
   } finally {
     fs.rmSync(preloadDir, { recursive: true, force: true });
   }
