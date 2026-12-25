@@ -122,20 +122,25 @@ function mkTmp(prefix) {
     assert.notStrictEqual(cli.status, 0, 'npm test must exit non-zero for a leaking test file');
     assert(/^leak\s+fix_leak\.js/m.test(cli.stdout), `summary should show leak:\n${cli.stdout}`);
 
-    // parallel execution with jobs > 1 finishes faster than sequential and preserves file order
+    // parallel execution with jobs > 1 finishes faster than sequential (jobs=1) and preserves file order
     const parA = path.join(fixDir, 'fix_par_a.js');
     const parB = path.join(fixDir, 'fix_par_b.js');
-    fs.writeFileSync(parA, "setTimeout(() => console.log('par-a-done'), 450);\n");
-    fs.writeFileSync(parB, "setTimeout(() => console.log('par-b-done'), 350);\n");
-    const parRes = await quiet(() => runTests([parA, parB], {
-      jobs: 2,
+    fs.writeFileSync(parA, "setTimeout(() => console.log('par-a-done'), 600);\n");
+    fs.writeFileSync(parB, "setTimeout(() => console.log('par-b-done'), 600);\n");
+    const parOpts = {
       budget: { 'fix_par_a.js': 5000, 'fix_par_b.js': 5000 },
       budgetOff: false,
       allowlist: {},
-    }));
+    };
+    const seqRes = await quiet(() => runTests([parA, parB], { ...parOpts, jobs: 1 }));
+    const parRes = await quiet(() => runTests([parA, parB], { ...parOpts, jobs: 2 }));
+    assert.strictEqual(seqRes.allPassed, true);
     assert.strictEqual(parRes.allPassed, true);
     assert.deepStrictEqual(parRes.results.map((r) => r.file), ['fix_par_a.js', 'fix_par_b.js'], 'parallel results must preserve input order');
-    assert(parRes.totalElapsedMs < 700, `expected parallel run (450ms + 350ms, jobs=2) to finish in <700ms, got ${parRes.totalElapsedMs}ms`);
+    assert(
+      parRes.totalElapsedMs < seqRes.totalElapsedMs * 0.85,
+      `expected parallel run (jobs=2) to beat sequential baseline (jobs=1) by >=15%, got par=${parRes.totalElapsedMs}ms vs seq=${seqRes.totalElapsedMs}ms`
+    );
 
     console.log('✓ runner guards: leak, dirty, over-budget, missing-budget, allowlist, budget file, parallel execution');
   } finally {

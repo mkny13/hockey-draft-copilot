@@ -9,5 +9,5 @@
   "test_mcp.js": 5000,
   "test_live_data_guard.js": 5000,
   "test_dependencies.js": 7500,
-  "test_runner.js": 5000
+  "test_runner.js": 10000
 }
