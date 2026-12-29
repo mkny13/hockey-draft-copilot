@@ -143,29 +143,48 @@ const state = async (base) => (await fetch(base + '/api/state')).json();
     // exit 2 for write/remove bash commands targeting protected files
     const blockedBashCommands = [
       'echo x > draft_state.json',
+      'echo x >| draft_state.json',
       'rm draft_data.local.json',
       "sed -i '' s/a/b/ draft_state.json",
-      'cp /tmp/x draft_state.json'
+      'cp /tmp/x draft_state.json',
+      "cp /tmp/x 'draft_state.json' 2>/dev/null",
+      'git clean -fdX',
+      'git clean -xfd',
+      'rm /tmp/../draft_state.json'
     ];
     for (const cmd of blockedBashCommands) {
       const res = await runHook({ tool_name: 'Bash', tool_input: { command: cmd } });
       assert.strictEqual(res.code, 2, `Command '${cmd}' must exit 2 (got ${res.code}, stderr: ${res.stderr})`);
     }
 
-    // exit 0 for read-only or unrelated commands
+    // exit 0 for read-only, temp-copy, .bak, or unrelated commands
     const allowedBashCommands = [
       'cat draft_state.json',
       'grep foo draft_data.local.json',
-      'ls'
+      'ls',
+      'rm /tmp/scratch/draft_state.json',
+      "echo '{}' > $TMPDIR/x/draft_state.json",
+      'rm draft_state.json.bak',
+      'cp draft_state.json /tmp/backup/draft_state.json'
     ];
     for (const cmd of allowedBashCommands) {
       const res = await runHook({ tool_name: 'Bash', tool_input: { command: cmd } });
       assert.strictEqual(res.code, 0, `Command '${cmd}' must exit 0 (got ${res.code}, stderr: ${res.stderr})`);
     }
 
-    // existing Edit path case exits 2
+    // Edit/Write path cases: protected exits 2, temp copies exit 0, traversal exits 2
     const editRes = await runHook({ tool_name: 'Edit', tool_input: { file_path: 'draft_state.json' } });
     assert.strictEqual(editRes.code, 2, `Edit on draft_state.json must exit 2 (got ${editRes.code})`);
+
+    const traversalEditRes = await runHook({ tool_name: 'Edit', tool_input: { file_path: '/tmp/../draft_state.json' } });
+    assert.strictEqual(traversalEditRes.code, 2, `Edit on /tmp/../draft_state.json must exit 2 (got ${traversalEditRes.code})`);
+
+    for (const toolName of ['Edit', 'Write']) {
+      for (const tempPath of ['/tmp/copy/draft_state.json', '$TMPDIR/x/draft_state.json']) {
+        const res = await runHook({ tool_name: toolName, tool_input: { file_path: tempPath } });
+        assert.strictEqual(res.code, 0, `${toolName} on ${tempPath} must exit 0 (got ${res.code}, stderr: ${res.stderr})`);
+      }
+    }
 
     // malformed stdin exits 0 (fails open)
     const malformedRes = await runHook('not valid json {]');

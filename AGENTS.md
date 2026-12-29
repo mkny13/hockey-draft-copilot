@@ -32,7 +32,7 @@ npm run test:quick   # engine + data only
 
 ## Claude Code automations
 
-- **Live-data guard:** `.claude/hooks/block_live_data.py` (PreToolUse hook wired in `.claude/settings.json`, covering file edits and `Bash` commands) protects live draft data from edits, writes, and removals; `test/test_live_data_guard.js` plus the wrapper-with-available-list fixture in `test/test_sync.js` lock in the ingestion guards, so off-board, repeated, or gapped picks surface in `pickHistoryIntegrity` instead of slipping through.
+- **Live-data guard:** `.claude/hooks/block_live_data.py` (PreToolUse hook wired in `.claude/settings.json`, covering file edits and `Bash` commands) protects live draft data from common edits, writes, and removals; it is a regex/command-text speed bump rather than a guarantee against interpreters, variables, or indirect writes. `test/test_live_data_guard.js` plus the wrapper-with-available-list fixture in `test/test_sync.js` lock in the ingestion guards, so off-board, repeated, or gapped picks surface in `pickHistoryIntegrity` instead of slipping through.
 - **`api-reviewer` subagent:** `.claude/agents/api-reviewer.md`. Run it after any change to `server.js` endpoints or `yahoo-sync/`; it checks origin enforcement on non-GET requests and WebSocket handshakes, body-size limits, `pickHistoryIntegrity` upkeep on pick/undo/repair, and that no endpoint leaks draft state to foreign origins. It is read-only and reports findings.
 
 ## Test seams
