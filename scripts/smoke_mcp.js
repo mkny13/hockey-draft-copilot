@@ -3,6 +3,7 @@
 const assert = require('assert');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -10,6 +11,10 @@ const MCP_DIR = path.join(REPO_ROOT, 'mcp');
 const MCP_NODE_MODULES = path.join(MCP_DIR, 'node_modules');
 const SERVER_PATH = path.join(MCP_DIR, 'server.js');
 const TOOLS_PATH = path.join(MCP_DIR, 'lib', 'tools.js');
+const { createFetcher } = require(path.join(MCP_DIR, 'lib', 'fetch'));
+const SCHEDULE_DATE = '2026-03-10';
+const SCHEDULE_URL = `https://api-web.nhle.com/v1/schedule/${SCHEDULE_DATE}`;
+const SCHEDULE_FIXTURE = path.join(REPO_ROOT, 'test', 'fixtures', 'mcp', 'nhl_schedule_date.json');
 const TIMEOUT_MS = 10000;
 
 function createLineReader(stream) {
@@ -86,10 +91,16 @@ async function runSmoke() {
   }
 
   const expectedTools = Object.keys(require(TOOLS_PATH)).sort();
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-mcp-'));
   let proc = null;
   let timeoutId = null;
 
   try {
+    const fixtureBody = fs.readFileSync(SCHEDULE_FIXTURE, 'utf8');
+    const cacheFile = createFetcher({ cacheDir }).cachePath(SCHEDULE_URL);
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    fs.writeFileSync(cacheFile, JSON.stringify({ fetchedAt: Date.now(), url: SCHEDULE_URL, body: fixtureBody }));
+
     const result = await new Promise((resolve, reject) => {
       let settled = false;
       let stderr = '';
@@ -114,6 +125,7 @@ async function runSmoke() {
 
       proc = spawn(process.execPath, [SERVER_PATH], {
         cwd: REPO_ROOT,
+        env: { ...process.env, NHL_MCP_CACHE_DIR: cacheDir },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 
@@ -199,6 +211,24 @@ async function runSmoke() {
           `Registered MCP tools mismatch.\nExpected: ${expectedTools.join(', ')}\nActual:   ${actualTools.join(', ')}`
         );
 
+        send({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: {
+            name: 'schedule',
+            arguments: { date: SCHEDULE_DATE },
+          },
+        });
+        const callRes = await readResponse(3, 'tools/call');
+        assert.notStrictEqual(callRes?.isError, true, `MCP tools/call returned error: ${JSON.stringify(callRes)}`);
+        assert(Array.isArray(callRes?.content) && callRes.content.length > 0, `Unexpected tools/call content: ${JSON.stringify(callRes)}`);
+        const textBlock = callRes.content.find((c) => c && c.type === 'text' && typeof c.text === 'string');
+        assert(textBlock, `Missing text content block in tools/call response: ${JSON.stringify(callRes)}`);
+        const payload = JSON.parse(textBlock.text);
+        assert.strictEqual(payload.date, SCHEDULE_DATE, `Unexpected schedule date in payload: ${JSON.stringify(payload)}`);
+        assert(Array.isArray(payload.games) && payload.games.length === 3, `Expected 3 games in schedule payload, got: ${JSON.stringify(payload)}`);
+
         succeed(actualTools);
       })().catch(fail);
     });
@@ -207,6 +237,7 @@ async function runSmoke() {
   } finally {
     clearTimeout(timeoutId);
     await stopChild(proc);
+    fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 }
 
