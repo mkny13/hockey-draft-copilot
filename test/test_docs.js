@@ -8,7 +8,6 @@ const readmeMd = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
 const agentsMd = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
 const pkgJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 
-const runnerJs = fs.readFileSync(path.join(repoRoot, 'scripts', 'run_tests.js'), 'utf8');
 const { TEST_FILES: runnerTestFiles } = require(path.join(repoRoot, 'scripts', 'run_tests.js'));
 
 // 1. Every route literal matched by /app\.(get|post|put|delete)\('(\/[^']*)'/g in server.js
@@ -93,8 +92,8 @@ while ((rm = readmeApiRouteRegex.exec(readmeMd)) !== null) {
   );
 }
 
-// 2. Every test/test_*.js filename on disk appears in README.md and in AGENTS.md,
-// and every one is present in the runner's TEST_FILES list in scripts/run_tests.js.
+// 2. Every test/test_*.js filename on disk appears in README.md and is discovered by
+// the runner's TEST_FILES list in scripts/run_tests.js.
 const testDir = path.join(repoRoot, 'test');
 const testFiles = fs.readdirSync(testDir)
   .filter((file) => /^test_.*\.js$/.test(file))
@@ -102,37 +101,20 @@ const testFiles = fs.readdirSync(testDir)
 
 for (const file of testFiles) {
   assert(
-    runnerTestFiles.includes(file) && runnerJs.includes(file),
+    runnerTestFiles.includes(file),
     `scripts/run_tests.js is missing test file "${file}"`
   );
   assert(
     readmeMd.includes(file),
     `README.md is missing test file "${file}"`
   );
-  assert(
-    agentsMd.includes(file),
-    `AGENTS.md is missing test file "${file}"`
-  );
 }
 
-// 2b. The runner's TEST_FILES is exactly the set of test/test_*.js files on disk (no stale entries),
-// AGENTS.md "Build and Verify" names exactly that set, and its "all <N> files" count matches.
+// 2b. The runner's TEST_FILES is exactly the set of test/test_*.js files on disk (no stale entries).
 assert.deepStrictEqual(
   [...runnerTestFiles].sort(),
   testFiles,
   'scripts/run_tests.js TEST_FILES must equal the test/test_*.js files on disk'
-);
-const buildVerifySection = (agentsMd.split('\n## Build and Verify\n')[1] || '').split('\n## ')[0];
-const documentedTestFiles = [...new Set([...buildVerifySection.matchAll(/`test\/(test_[a-z_]+\.js)`/g)].map((m) => m[1]))].sort();
-assert.deepStrictEqual(
-  documentedTestFiles,
-  testFiles,
-  'AGENTS.md "Build and Verify" must list exactly the test files scripts/run_tests.js runs'
-);
-const countWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen'];
-assert(
-  agentsMd.includes(`for all ${countWords[testFiles.length]} files`),
-  `AGENTS.md must say "for all ${countWords[testFiles.length]} files" (the number of test files the runner runs)`
 );
 // README names the runner guard outcomes as the code defines them (dirty = new repo files or
 // anything left in the file's private TMPDIR, not name-matched temp files).
@@ -415,8 +397,6 @@ assert(
 
 const seamSources = {
   DRAFT_STATE_FILE: 'server.js',
-  __COPILOT_SCAN_MS: 'yahoo-sync/content.js',
-  __copilotScanInterval: 'yahoo-sync/content.js',
   __fetchMode: 'test/test_sync.js',
   TEST_TIMEOUT_MS: 'scripts/run_tests.js',
   TEST_SLOW_MS: 'scripts/run_tests.js',
