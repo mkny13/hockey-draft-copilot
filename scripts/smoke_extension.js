@@ -371,6 +371,10 @@ async function main() {
     if (!popupInfo || popupInfo.readyState !== 'complete' || !popupInfo.hasStatusPill) {
       throw new Error(`Popup failed to render expected DOM: ${JSON.stringify(popupInfo)}`);
     }
+    const statusText = typeof popupInfo.statusText === 'string' ? popupInfo.statusText.trim() : '';
+    if (!statusText || statusText === 'Checking...') {
+      throw new Error(`Popup script did not update #status-text: ${JSON.stringify(popupInfo)}`);
+    }
     console.log(`✓ Opened popup.html (${popupInfo.title}, status="${popupInfo.statusText}")`);
 
     if (uncaughtErrors.length > 0) {
