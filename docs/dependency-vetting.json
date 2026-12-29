@@ -126,6 +126,15 @@
       "registry": "https://registry.npmjs.org"
     },
     {
+      "package": "body-parser",
+      "version": "2.4.0",
+      "publisher": "GitHub Actions",
+      "repository": "https://github.com/expressjs/body-parser",
+      "published": "2026-10-22",
+      "advisories": "none",
+      "registry": "https://registry.npmjs.org"
+    },
+    {
       "package": "entities",
       "version": "9.0.0",
       "publisher": "GitHub Actions",
@@ -185,6 +194,15 @@
       "publisher": "fb55",
       "repository": "https://github.com/inikulin/parse5",
       "published": "2026-11-07",
+      "advisories": "none",
+      "registry": "https://registry.npmjs.org"
+    },
+    {
+      "package": "qs",
+      "version": "6.17.2",
+      "publisher": "ljharb",
+      "repository": "https://github.com/ljharb/qs",
+      "published": "2026-12-10",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     },
