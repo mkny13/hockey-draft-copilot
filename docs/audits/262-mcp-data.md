@@ -49,20 +49,20 @@ Readers were found with `grep -nE "\.FIELD\b|\['FIELD'\]"` over `server.js`, `pu
 
 | ID | File:line | Kind | Severity | Evidence | Fix | Acceptance check | Outcome |
 |---|---|---|---|---|---|---|---|
-| mcp-data-1 | `mcp/lib/sources.js:52` | correctness | high | E1 | Send the query the API now accepts and page through 100 rows at a time | `goalie_stats`, `skater_stats`, `team_stats`, `player_lookup` return rows live; offline test asserts the URL and paging | Draft: "MCP: NHL stats API now rejects our query, so five of the seven tools fail" |
-| mcp-data-2 | `scripts/check_upstream_shapes.js:41`, `mcp/lib/shapes.js:32` | correctness | high | E2 | Treat HTTP 4xx (other than 403/429) as drift; flag columns that are empty or null in every row | Injected 400 exits 1; injected all-empty column exits 1; network errors and 403 still warn | Draft: "Weekly upstream check stays green when the NHL API rejects requests or a column is emptied" |
+| mcp-data-1 | `mcp/lib/sources.js:45` | correctness | high | E1 | Send the query the API now accepts and page through 100 rows at a time | `goalie_stats`, `skater_stats`, `team_stats`, `player_lookup` return rows live; offline test asserts the URL and paging | Draft: "MCP: NHL stats API now rejects our query, so five of the seven tools fail" |
+| mcp-data-2 | `scripts/check_upstream_shapes.js:39`, `mcp/lib/shapes.js:20` | correctness | high | E2 | Treat HTTP 4xx (other than 403/429) as drift; flag columns that are empty or null in every row | Injected 400 exits 1; injected all-empty column exits 1; network errors and 403 still warn | Draft: "Weekly upstream check stays green when the NHL API rejects requests or a column is emptied" |
 | mcp-data-3 | `mcp/lib/sources.js:28` | correctness | high | E3 | A past-season entry is permanent only if it was fetched after that season ended | Entry fetched in January is refetched after rollover | Draft: "MCP cache serves mid-season numbers as final once the season rolls over" |
-| mcp-data-4 | `mcp/lib/sources.js:35`, `mcp/lib/tools.js:148` | correctness | medium | E4 | Reject (and do not cache) a CSV without `playerId`/`team`/`situation` headers; warn when a column a computed field needs is absent | HTML 200 errors and is not cached; renamed `xGoals` produces a warning | Draft: "MCP returns empty or null stats with no warning when MoneyPuck sends a bad response or renames a column" |
-| mcp-data-5 | `scripts/ingest_espn_adp.js:25`, `:80` | correctness | medium | E5 | Parse row by row; refuse to write when far fewer players carry ESPN ADP than before | One-row page leaves the file unchanged; a row without a name is skipped | Draft: "ADP ingest can wipe or misassign ESPN ADP and still report success" |
-| mcp-data-6 | `scripts/import_rankings_csv.js:16`, `:42`, `:48`, `:62` | correctness | medium | E6 | Reuse the MCP CSV parser (strips BOM), match names with the server's normalizer and team, report unmatched counts | BOM file keeps `rank`; "Stutzle" gets Stützle's ADP; summary names what was lost | Draft: "Rankings import drops ADP and ranks without saying so" |
-| mcp-data-7 | `mcp/lib/tools.js:397`, `:411`, `:442`, `:145` | correctness | medium | E7 | Use the Eastern date; honour `order`; sort strings or warn; derive season from `date` | The four E7 cases behave as described | Draft: "MCP schedule and standings: wrong default day, ignored sort order, wrong season label" |
-| mcp-data-8 | `mcp/lib/sources.js:30`, `mcp/lib/tools.js:36`, `:165`, `mcp/server.js:21` | delete | low | E8, Delete candidates | Delete the dead memo and counter; fix descriptions; say which `config` blocks are a record only | `npm test` and `npm run smoke:mcp` pass | Draft: "Small clean-ups in the MCP server and board data from the 262 audit" |
+| mcp-data-4 | `mcp/lib/sources.js:31`, `mcp/lib/tools.js:183` | correctness | medium | E4 | Reject (and do not cache) a CSV without `playerId`/`team`/`situation` headers; warn when a column a computed field needs is absent | HTML 200 errors and is not cached; renamed `xGoals` produces a warning | Draft: "MCP returns empty or null stats with no warning when MoneyPuck sends a bad response or renames a column" |
+| mcp-data-5 | `scripts/ingest_espn_adp.js:22`, `:88` | correctness | medium | E5 | Parse row by row; refuse to write when far fewer players carry ESPN ADP than before | One-row page leaves the file unchanged; a row without a name is skipped | Draft: "ADP ingest can wipe or misassign ESPN ADP and still report success" |
+| mcp-data-6 | `scripts/import_rankings_csv.js:11`, `:36`, `:37`, `:55` | correctness | medium | E6 | Reuse the MCP CSV parser (strips BOM), match names with the server's normalizer and team, report unmatched counts | BOM file keeps `rank`; "Stutzle" gets Stützle's ADP; summary names what was lost | Draft: "Rankings import drops ADP and ranks without saying so" |
+| mcp-data-7 | `mcp/lib/tools.js:425`, `:433`, `:450`, `:127` | correctness | medium | E7 | Use the Eastern date; honour `order`; sort strings or warn; derive season from `date` | The four E7 cases behave as described | Draft: "MCP schedule and standings: wrong default day, ignored sort order, wrong season label" |
+| mcp-data-8 | `mcp/lib/sources.js:30`, `mcp/lib/tools.js:41`, `:165`, `mcp/server.js:18` | delete | low | E8, Delete candidates | Delete the dead memo and counter; fix descriptions; say which `config` blocks are a record only | `npm test` and `npm run smoke:mcp` pass | Draft: "Small clean-ups in the MCP server and board data from the 262 audit" |
 | mcp-data-9 | `scripts/ingest_espn_adp.js:4` | design | medium | E5 (case C), reasoned from reading only | See Recommendations | n/a | Recommendation |
 | mcp-data-10 | `draft_data.json` player rows | design | low | Board fields table | Drop unread fields from the board format | n/a | Not worth fixing: the sample mirrors the owner's export format, removing fields saves nothing that matters and touches 820 rows, the importer and README |
 
 ### Design notes
 
-- **Two CSV parsers** (`scripts/import_rankings_csv.js:12`, `mcp/lib/csv.js:3`). Simpler: the importer requires `mcp/lib/csv.js`. Cost: importer, `test/test_data.js` (imports the importer's `parseCsv`, which would return objects); low risk. Worth it, because the only behaviour difference is the BOM bug. Folded into `mcp-data-6`.
+- **Two CSV parsers** (`scripts/import_rankings_csv.js:11`, `mcp/lib/csv.js:3`). Simpler: the importer requires `mcp/lib/csv.js`. Cost: importer, `test/test_data.js` (imports the importer's `parseCsv`, which would return objects); low risk. Worth it, because the only behaviour difference is the BOM bug. Folded into `mcp-data-6`.
 - **Three name normalizers.** `server.js:51` and `scripts/ingest_espn_adp.js:11` give identical output; `mcp/lib/names.js:18` keeps spaces because lookup splits first and last names, so it should stay separate. Simpler: one shared function for the first two and the importer. Cost: small module plus three call sites; low risk. Worth doing when the importer is touched (`mcp-data-6`); not on its own.
 - **`fetchBody` in the shape check** duplicates some of `mcp/lib/fetch.js`, on purpose: it must bypass the cache. Keep.
 - **Name-keyed board.** The sample has no two players with the same normalized name. With a real pair, ingest and the importer give both the same ADP (last one wins, E6) and `server.js` uses the first row. MCP keys on `playerId` and returns candidates on a tie, which is right. The importer part is in `mcp-data-6`; draft-state keying is the engine and server audits' area.
@@ -166,7 +166,7 @@ import McDavid with trailing space -> { yahoo: 5 }
 [ 'Sebastian Aho', 'NYI', { espn: 400 } ]
 ```
 
-Every case ends with "wrote N players". `fp` and `dropoff` feed the engine. `meta.season` is hard-coded (`:62`) and unread.
+Every case ends with "wrote N players". `fp` and `dropoff` feed the engine. `meta.season` is hard-coded (`:55`) and unread.
 
 ### E7: schedule and standings (mcp-data-7)
 
@@ -180,10 +180,10 @@ standings date 2024-01-15 labelled season 2026
 EDM default: count 88 returned 25 first 2026-09-19 type 1 last 2026-11-14
 ```
 
-- "Today" is the UTC date (`:397`), so from 7 or 8 pm Eastern "who plays tonight?" returns tomorrow.
-- `order` does nothing without `sort` (`:411`), though the schema says it defaults to `desc`.
-- Sorting on a text column does nothing and warns nothing (`:145`), in every tool.
-- `standings` with only `date` labels the result with the current season (`:442`). `date` is also not format-checked, unlike `schedule`.
+- "Today" is the UTC date (`:425`), so from 7 or 8 pm Eastern "who plays tonight?" returns tomorrow.
+- `order` does nothing without `sort` (`:433`), though the schema says it defaults to `desc`.
+- Sorting on a text column does nothing and warns nothing (`:127`), in every tool.
+- `standings` with only `date` labels the result with the current season (`:450`). `date` is also not format-checked, unlike `schedule`.
 - With only `team`, the default 25 rows start at preseason and stop in November, so the next game is not in them.
 
 ### E8: the parse memo never hits (mcp-data-8)
@@ -201,7 +201,7 @@ parses for 2 identical calls: 2
 | Candidate | Search | Verdict |
 |---|---|---|
 | `parsedCache` memo (`mcp/lib/sources.js:30`) | `grep -rn parsedCache mcp test scripts docs README.md` → only `sources.js:30-33`; E8 shows it never hits | Delete (and the §6 sentence) |
-| `state.calls` (`mcp/lib/tools.js:36`, `:41`) | `grep -rn "state\.calls" mcp test scripts docs README.md` → only the increment at `tools.js:41` | Delete |
+| `state.calls` (`mcp/lib/tools.js:39`, `:41`) | `grep -rn "state\.calls" mcp test scripts docs README.md` → only the increment at `tools.js:41` | Delete |
 | `sv_pct_mp` (`mcp/lib/tools.js:165`) | `grep -rn sv_pct_mp mcp test scripts docs README.md` → only the definition | Delete: undocumented, not a default, and NHL `savePct` covers it. A caller could still name it in `fields`. |
 | `config.scoring`, `config.weights`, `config.model` | Board fields table | Keep as a record; say so |
 | Unread player fields and `meta` | Board fields table | Keep (`mcp-data-10`) |
@@ -218,7 +218,7 @@ parses for 2 identical calls: 2
 | Lead | Result | Evidence |
 |---|---|---|
 | `config.scoring`, `weights`, `model` look unread | **Confirmed.** Not clear to a reader: README calls it "the 820-player board with league config" and nothing says these blocks only record how values were made. The importer's `meta.source` text is the only mention of scoring. | Board fields table; `grep -nE "\.(scoring|weights|model|replacementMethod|tierK)\b"` over app, server, engine, extension, mock draft: no hits |
-| Season `2026-27` hard-coded at `import_rankings_csv.js:55` | **Confirmed** (now `:62`). Harmless today because `meta` is unread; wrong next September. | Source line; `meta` has no reader |
+| Season `2026-27` hard-coded at `import_rankings_csv.js:55` | **Confirmed.** Harmless today because `meta` is unread; wrong next September. | Source line; `meta` has no reader |
 | Duplicate `vorp`/`rawVorp`/`adjVorp`, `pos`/`p`, `posLabel` | **Partly confirmed.** `adjVorp` in the file is unread; `rawVorp` is only a fallback; the importer sets all three equal. `pos` is not in the board: the engine accepts `r.pos` or `r.p` for its own rows and the board's. `posLabel` is read and needed. | Board fields table; `import_rankings_csv.js` `convert` |
 | Two CSV parsers differ | **Rejected for quoting and line endings, confirmed for BOM.** Quoted commas, quoted newlines, doubled quotes and CRLF give identical output; only `mcp/lib/csv.js` strips a BOM. Both swallow the rest of the file after an unterminated quote. | E6 and the `imp.js` comparison: `"\uFEFFa,b\n1,2\n"` → importer key `"\uFEFFa"`, MCP key `"a"` |
 | Refreshing ADP could update the sample while the app uses the real board | **Confirmed.** `server.js:14` prefers the local file; ingest writes only `draft_data.json`; the importer writes `draft_data.local.json` and refuses the sample. | E5 case C; `mcp-data-9` |
