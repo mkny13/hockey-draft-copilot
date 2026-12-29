@@ -41,6 +41,21 @@ function mkTmp(prefix) {
     assert.strictEqual(classifyOutcome(base).outcome, 'pass');
     assert.strictEqual(classifyOutcome({ ...base, leaks: ['Timeout'] }).outcome, 'leak');
     assert.strictEqual(classifyOutcome({ ...base, leaks: ['Timeout'], allowlist: { 'a.js': { reason: 'known' } } }).outcome, 'pass');
+    assert.strictEqual(
+      classifyOutcome({ ...base, leaks: ['TCPSocketWrap'], allowlist: { 'a.js': { reason: 'known', types: ['TCPSocketWrap'] } } }).outcome,
+      'pass',
+      'allowlisted handle type in allow.types must pass'
+    );
+    const disallowedLeak = classifyOutcome({
+      ...base,
+      leaks: ['TCPSocketWrap', 'ProcessWrap'],
+      allowlist: { 'a.js': { reason: 'known', types: ['TCPSocketWrap'] } },
+    });
+    assert.strictEqual(disallowedLeak.outcome, 'leak', 'disallowed handle type not in allow.types must fail as leak');
+    assert(
+      disallowedLeak.notes.some((n) => n.includes('ProcessWrap')),
+      `disallowed leak note should name ProcessWrap: ${disallowedLeak.notes.join('; ')}`
+    );
     assert.strictEqual(classifyOutcome({ ...base, diff: { git: [], tmp: ['/t/copilot-x'] } }).outcome, 'dirty');
     assert.strictEqual(classifyOutcome({ ...base, rawOutcome: 'fail', leaks: ['Timeout'] }).outcome, 'fail');
 
@@ -55,6 +70,19 @@ function mkTmp(prefix) {
     for (const [f, entry] of Object.entries(HANDLE_LEAK_ALLOWLIST)) {
       assert(TEST_FILES.includes(f), `HANDLE_LEAK_ALLOWLIST names unknown file ${f}`);
       assert(entry && typeof entry.reason === 'string' && entry.reason.trim(), `HANDLE_LEAK_ALLOWLIST entry ${f} needs a non-empty reason`);
+    }
+    assert.deepStrictEqual(
+      HANDLE_LEAK_ALLOWLIST['test_server.js'].types,
+      ['TCPSocketWrap'],
+      "HANDLE_LEAK_ALLOWLIST['test_server.js'].types must be ['TCPSocketWrap']"
+    );
+    for (let i = 1; i < TEST_FILES.length; i++) {
+      const prevBudget = budget[TEST_FILES[i - 1]] || 0;
+      const currBudget = budget[TEST_FILES[i]] || 0;
+      assert(
+        prevBudget >= currBudget,
+        `TEST_FILES must be ordered longest-budget-first: ${TEST_FILES[i - 1]} (${prevBudget}ms) came before ${TEST_FILES[i]} (${currBudget}ms)`
+      );
     }
 
     // --- real runner against throwaway fixtures ---

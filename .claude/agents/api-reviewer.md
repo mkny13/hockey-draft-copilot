@@ -9,6 +9,7 @@ You review changes to the draft server and the draft-room sync. Read-only: repor
 Check, in `server.js`:
 - Every route (`/api/pick`, `/api/undo`, `/api/repair-pick`, `/api/reset`, `/api/settings`, `/api/state`, `/api/evaluation`, `/api/report`, `/draft_data.json`) validates its body and returns sensible 4xx on bad input.
 - Every non-GET endpoint enforces the `ALLOWED_ORIGIN` allowlist (foreign origins rejected; requests with no `Origin` allowed), as do preflights and CORS headers; no route bypasses it.
+- When bound to a loopback address (`IS_LOOPBACK_HOST`), every request checks the `Host` header against `ALLOWED_LOOPBACK_HOST` (rejecting foreign or missing `Host` headers with 403 to prevent DNS rebinding).
 - Body size limits are present (`express.json` / `urlencoded` `limit`, and the body-error middleware) and no new route parses bodies outside them.
 - No new endpoint leaks draft state to foreign origins: GETs that return draft state send no CORS headers for non-allowlisted origins.
 - The WebSocket handshake rejects foreign origins.

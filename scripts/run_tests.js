@@ -5,20 +5,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const TEST_FILES = [
-  'test_gametheory.js',
-  'test_data.js',
-  'test_server.js',
-  'test_sync.js',
-  'test_app.js',
-  'test_mock_draft.js',
-  'test_docs.js',
-  'test_mcp.js',
-  'test_live_data_guard.js',
-  'test_dependencies.js',
-  'test_runner.js',
-];
-
 const DEFAULT_TIMEOUT_MS = 120000;
 const DEFAULT_SLOW_MS = 10000;
 
@@ -35,6 +21,7 @@ const IGNORED_TMP_ENTRIES = ['node-compile-cache'];
 const HANDLE_LEAK_ALLOWLIST = {
   'test_server.js': {
     reason: 'exits with TCPSocketWrap client sockets still open after the spawned-server tests (keep-alive connections); tracked by the leak audit under #172',
+    types: ['TCPSocketWrap'],
   },
 };
 
@@ -108,6 +95,19 @@ function loadBudget(file = BUDGET_FILE) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+// Discover test/test_*.js files on disk, starting longest budget first.
+function discoverTestFiles(testDir = path.resolve(__dirname, '..', 'test'), budgetFile = BUDGET_FILE) {
+  let budget = {};
+  try {
+    budget = loadBudget(budgetFile);
+  } catch (_) {}
+  return fs.readdirSync(testDir)
+    .filter((file) => /^test_.*\.js$/.test(file))
+    .sort((a, b) => ((budget[b] || 0) - (budget[a] || 0)) || a.localeCompare(b));
+}
+
+const TEST_FILES = discoverTestFiles();
+
 // Returns null when fine, else { outcome, message }.
 function evaluateBudget(file, elapsedMs, budget, off) {
   if (off) return null;
@@ -128,7 +128,16 @@ function classifyOutcome({ file, rawOutcome, elapsedMs, leaks, diff, budget, bud
   const allow = (allowlist || {})[file];
   if (leaks && leaks.length) {
     if (allow && allow.reason) {
-      notes.push(`WARNING: ${file} leaks [${leaks.join(', ')}] (allowlisted: ${allow.reason})`);
+      const allowedTypes = Array.isArray(allow.types) ? allow.types : null;
+      const allowed = allowedTypes ? leaks.filter((t) => allowedTypes.includes(t)) : leaks;
+      const disallowed = allowedTypes ? leaks.filter((t) => !allowedTypes.includes(t)) : [];
+      if (allowed.length) {
+        notes.push(`WARNING: ${file} leaks [${allowed.join(', ')}] (allowlisted: ${allow.reason})`);
+      }
+      if (disallowed.length) {
+        notes.push(`${file} exited with disallowed live handles: ${disallowed.join(', ')}`);
+        return { outcome: 'leak', notes };
+      }
     } else {
       notes.push(`${file} exited with live handles: ${leaks.join(', ')}`);
       return { outcome: 'leak', notes };
