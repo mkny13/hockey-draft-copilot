@@ -388,6 +388,40 @@
     return a !== null && b !== null && a < b;
   }
 
+  function syncHeaderSelectOptions(teams) {
+    if (selectSlot.options.length !== teams) {
+      var frag = document.createDocumentFragment();
+      for (var i = 1; i <= teams; i++) {
+        var opt = document.createElement("option");
+        opt.value = String(i);
+        opt.textContent = String(i);
+        frag.appendChild(opt);
+      }
+      selectSlot.textContent = "";
+      selectSlot.appendChild(frag);
+    }
+
+    var teamVal = String(teams);
+    var hasTeamOpt = false;
+    var insertBeforeOpt = null;
+    for (var j = 0; j < selectTeams.options.length; j++) {
+      var existing = selectTeams.options[j];
+      if (existing.value === teamVal) {
+        hasTeamOpt = true;
+        break;
+      }
+      if (!insertBeforeOpt && parseInt(existing.value, 10) > teams) {
+        insertBeforeOpt = existing;
+      }
+    }
+    if (!hasTeamOpt) {
+      var teamOpt = document.createElement("option");
+      teamOpt.value = teamVal;
+      teamOpt.textContent = teamVal;
+      selectTeams.insertBefore(teamOpt, insertBeforeOpt);
+    }
+  }
+
   function applyServerState(s) {
     if (!s) return;
     if (isStaleState(s)) return;
@@ -406,6 +440,7 @@
     if (s.rosterLimits) state.rosterLimits = s.rosterLimits;
     if (s.pickHistoryIntegrity) state.pickHistoryIntegrity = s.pickHistoryIntegrity;
 
+    syncHeaderSelectOptions(state.teams);
     selectSlot.value = state.slot;
     selectTeams.value = state.teams;
     dispCurrentPick.textContent = state.currentPick;
