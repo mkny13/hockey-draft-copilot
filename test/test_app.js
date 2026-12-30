@@ -667,9 +667,47 @@ process.exitCode = 1;
 
     const post = w.__posts.find((p) => p.url === '/api/undo');
     assert(post, '/api/undo was called for the targeted removal');
-    assert.deepStrictEqual(post.body, { pickNumber: 1 }, 'Targeted undo POSTs { pickNumber } for the specific entry removed, not just the latest');
+    assert.deepStrictEqual(post.body, { pickNumber: 1, name: 'Connor McDavid' }, 'Targeted undo POSTs { pickNumber, name } for the specific entry removed, not just the latest');
     w.close();
     console.log('✓ Per-entry remove control sends a targeted undo; repaired picks are badged in the history feed');
+  }
+
+  // 10b. Duplicate pickNumbers in history: clicking '×' on either row sends { pickNumber, name } for that player
+  {
+    const stateWithDuplicates = {
+      currentPick: 2, slot: 5, teams: 8, stdDev: 7.0,
+      rosterLimits: { C: 4, F: 8, D: 6, G: 2 },
+      drafted: { 'Connor McDavid': true, 'Nathan MacKinnon': true }, mine: {},
+      pickHistory: [
+        { pickNumber: 1, name: 'Connor McDavid', isMine: false },
+        { pickNumber: 1, name: 'Nathan MacKinnon', isMine: false }
+      ],
+      pickHistoryIntegrity: { checkedUpTo: 2, missing: [], repeated: [1], duplicateNames: [], ok: false }
+    };
+    const w = makeAppWindow(null, stateWithDuplicates);
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+
+    const doc = w.document;
+    const historyFeed = doc.getElementById('history-feed');
+    await waitFor(
+      () => historyFeed?.querySelectorAll('.hist-remove-btn').length === 2,
+      { message: 'duplicate pickNumber history entries rendered' }
+    );
+
+    const removeButtons = historyFeed.querySelectorAll('.hist-remove-btn');
+    // History is rendered newest-first: index 0 is Nathan MacKinnon, index 1 is Connor McDavid
+    removeButtons[0].onclick({ stopPropagation() {} });
+    await waitFor(() => w.__posts.filter((p) => p.url === '/api/undo').length === 1, { message: 'first duplicate undo posted' });
+
+    removeButtons[1].onclick({ stopPropagation() {} });
+    await waitFor(() => w.__posts.filter((p) => p.url === '/api/undo').length === 2, { message: 'second duplicate undo posted' });
+
+    const undoPosts = w.__posts.filter((p) => p.url === '/api/undo');
+    assert.deepStrictEqual(undoPosts[0].body, { pickNumber: 1, name: 'Nathan MacKinnon' }, 'Clicking × on second duplicate sends its name');
+    assert.deepStrictEqual(undoPosts[1].body, { pickNumber: 1, name: 'Connor McDavid' }, 'Clicking × on first duplicate sends its name');
+    w.close();
+    console.log('✓ Clicking × on either duplicate pickNumber row sends { pickNumber, name } for that player');
   }
 
   // 11. Bookmarklet link is populated from /js/bookmarklet.js

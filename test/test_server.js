@@ -402,6 +402,48 @@ process.exitCode = 1;
     }
     console.log('✓ Late picks, undo of highest pick, strict pickNumber parsing');
 
+    // Targeted undo with duplicate pickNumbers disambiguates by name and keeps pickNumber-only working
+    const dupTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hockey-dup-undo-'));
+    const dupFile = path.join(dupTmp, 'state.json');
+    const dupSrv = await startServer(dupFile);
+    try {
+      await post(dupSrv.base, '/api/pick', { name: 'Connor McDavid' });
+      await post(dupSrv.base, '/api/settings', { currentPick: 1 });
+      await post(dupSrv.base, '/api/pick', { name: 'Nathan MacKinnon' });
+
+      // Remove second duplicate by { pickNumber, name }
+      let ur = await json(await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Nathan MacKinnon' }));
+      assert.strictEqual(ur.undone.name, 'Nathan MacKinnon', 'Targeted undo removes the named second duplicate');
+      assert.deepStrictEqual(ur.state.pickHistory.map((e) => e.name), ['Connor McDavid'], 'First duplicate remains in history');
+      assert.strictEqual(ur.state.drafted['Nathan MacKinnon'], undefined, 'Removed duplicate is cleared from drafted');
+      assert.strictEqual(ur.state.drafted['Connor McDavid'], true, 'Remaining duplicate stays in drafted');
+
+      // Re-add duplicate at #1 and remove the first duplicate by { pickNumber, name }
+      await post(dupSrv.base, '/api/settings', { currentPick: 1 });
+      await post(dupSrv.base, '/api/pick', { name: 'Nathan MacKinnon' });
+      ur = await json(await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Connor McDavid' }));
+      assert.strictEqual(ur.undone.name, 'Connor McDavid', 'Targeted undo removes the named first duplicate');
+      assert.deepStrictEqual(ur.state.pickHistory.map((e) => e.name), ['Nathan MacKinnon'], 'Second duplicate remains in history');
+      assert.strictEqual(ur.state.drafted['Connor McDavid'], undefined, 'Removed first duplicate is cleared from drafted');
+      assert.strictEqual(ur.state.drafted['Nathan MacKinnon'], true, 'Remaining second duplicate stays in drafted');
+
+      // Backward compatibility: { pickNumber } alone removes the first matching entry
+      await post(dupSrv.base, '/api/settings', { currentPick: 1 });
+      await post(dupSrv.base, '/api/pick', { name: 'Connor McDavid' });
+      ur = await json(await post(dupSrv.base, '/api/undo', { pickNumber: 1 }));
+      assert.strictEqual(ur.undone.name, 'Nathan MacKinnon', 'pickNumber-only undo still removes the first matching entry');
+      assert.deepStrictEqual(ur.state.pickHistory.map((e) => e.name), ['Connor McDavid']);
+
+      // Unmatched or invalid name returns 404 / 400
+      assert.strictEqual((await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Leon Draisaitl' })).status, 404, 'undo with unmatched name returns 404');
+      assert.strictEqual((await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: '' })).status, 400, 'undo with empty name returns 400');
+      assert.strictEqual((await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Bad\nName' })).status, 400, 'undo with control-char name returns 400');
+      console.log('✓ Targeted undo disambiguates duplicate pickNumbers by name');
+    } finally {
+      await terminate(dupSrv.child);
+      fs.rmSync(dupTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+
     // Malformed state file loads with bad fields defaulted
     const badTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hockey-bad-'));
     const badFile = path.join(badTmp, 'state.json');
