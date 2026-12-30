@@ -45,11 +45,17 @@
     var mu = adp + (offset || 0);
     var gone = Math.max(0, Math.min(1, 1.0 - normalCDF(targetPick, mu, std)));
     if (availableAt === undefined) return gone;
-    // Already on the board at availableAt: condition on that. A player long past
-    // his expected slot has shown this room is passing on him.
-    var stillHere = 1.0 - normalCDF(availableAt, mu, std);
-    if (stillHere < 1e-6) return Math.exp(-Math.max(0, targetPick - availableAt) / std);
-    return Math.max(0, Math.min(1, gone / stillHere));
+    // Already on the board at availableAt: condition on that using a single
+    // continuous log-survival curve (normal up to z = 1, linear hazard slope
+    // -1.525/std beyond z = 1) so overdue fallers never jump discontinuously.
+    if (targetPick <= availableAt) return 1;
+    var logSAt1 = Math.log(Math.max(1e-15, 1.0 - normalCDF(mu + std, mu, std)));
+    function logS(x) {
+      var z = (x - mu) / std;
+      if (z <= 1) return Math.log(Math.max(1e-15, 1.0 - normalCDF(x, mu, std)));
+      return logSAt1 - 1.525 * (z - 1);
+    }
+    return Math.max(0, Math.min(1, Math.exp(logS(targetPick) - logS(availableAt))));
   }
 
   /** ADP number for a player row (live board order: espn, average, yahoo, fantrax), or null. */
