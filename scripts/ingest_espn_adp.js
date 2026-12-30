@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const DRAFT_DATA_PATH = path.join(__dirname, '..', 'draft_data.json');
+const DRAFT_DATA_PATH = process.env.DRAFT_DATA_FILE || path.join(__dirname, '..', 'draft_data.json');
 
 // Saved HTML of the Hashtag Hockey ADP page: node scripts/ingest_espn_adp.js <file.html>
 const HASHTAG_PATH = process.argv[2] || process.env.HASHTAG_HTML || '';
@@ -18,14 +18,20 @@ function normalizeName(name) {
 
 function parseHashtagHockey(html) {
   const map = new Map();
-  // Matching <tr data-madp='...' data-yadp='...' data-eadp='...'> ... <span class="d-none d-sm-inline">Connor McDavid</span>
-  const reg = /<tr data-madp=[\x27\x22]([^\x27\x22]*)[\x27\x22] data-yadp=[\x27\x22]([^\x27\x22]*)[\x27\x22] data-eadp=[\x27\x22]([^\x27\x22]*)[\x27\x22]>[\s\S]*?<span class="d-none d-sm-inline">([^<]+)<\/span>/g;
-  let m;
-  while ((m = reg.exec(html))) {
-    const rawName = m[4].trim();
-    const eadp = parseFloat(m[3]);
-    const yadp = parseFloat(m[2]);
-    const madp = parseFloat(m[1]);
+  // Split per <tr> so a nameless row cannot match across </tr> into the next player's <span>.
+  for (const chunk of html.split(/<tr\b/i)) {
+    const endIdx = chunk.search(/<\/tr>/i);
+    const row = endIdx === -1 ? chunk : chunk.slice(0, endIdx);
+    const attrMatch = row.match(
+      /^\s*[^>]*\bdata-madp=[\x27\x22]([^\x27\x22]*)[\x27\x22]\s+data-yadp=[\x27\x22]([^\x27\x22]*)[\x27\x22]\s+data-eadp=[\x27\x22]([^\x27\x22]*)[\x27\x22]/i
+    );
+    const nameMatch = row.match(/<span class="d-none d-sm-inline">([^<]+)<\/span>/);
+    if (!attrMatch || !nameMatch) continue;
+
+    const rawName = nameMatch[1].trim();
+    const eadp = parseFloat(attrMatch[3]);
+    const yadp = parseFloat(attrMatch[2]);
+    const madp = parseFloat(attrMatch[1]);
     const norm = normalizeName(rawName);
 
     map.set(norm, {
@@ -67,6 +73,7 @@ function run() {
   }
 
   // Update draftData players
+  const beforeEspnCount = draftData.players.filter((p) => p.adp && p.adp.espn != null).length;
   let matchedCount = 0;
   let espnCount = 0;
 
@@ -109,6 +116,13 @@ function run() {
   draftData.config.model.adp_source = 'espn';
 
   console.log(`Matched ${matchedCount} total players. Assigned ESPN ADP to ${espnCount} players.`);
+
+  if (beforeEspnCount > 0 && espnCount < beforeEspnCount * 0.8) {
+    console.error(
+      `Refusing to write ${path.basename(DRAFT_DATA_PATH)}: ESPN ADP count would drop from ${beforeEspnCount} to ${espnCount} (< 80%). File left unchanged.`
+    );
+    process.exit(1);
+  }
 
   // Write back to draft_data.json
   const updatedJson = JSON.stringify(draftData, null, 2);
