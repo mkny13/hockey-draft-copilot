@@ -45,7 +45,7 @@ npm run test:quick   # engine + data only
 - `healthCheckInterval` (`yahoo-sync/background.js`): the named 5-second health `setInterval` handle, so it can be stopped. `checkHealth()` skips the network call when no ESPN or Yahoo draft tab is open.
 - `__fetchMode` (the jsdom `fetch` stub in `test/test_sync.js`): `'fail'` (or a function returning it) drives failure-path tests.
 - `TEST_TIMEOUT_MS` / `TEST_SLOW_MS` / `TEST_JOBS` (`scripts/run_tests.js`): per-file kill limit, slow-test warning threshold, and worker-pool concurrency (defaults to `Math.min(4, Math.max(1, os.cpus().length))`, buffering per-file output when `> 1`).
-- `TEST_BUDGET` (`scripts/run_tests.js`): `TEST_BUDGET=off` disables the per-file timing ceilings in `test/timing_budget.json` (local debugging only). The runner also fails a file as `leak` (live handles at exit, unless in `HANDLE_LEAK_ALLOWLIST` with a reason), `dirty` (new `git status` entries, or anything left in the file's private per-file `TMPDIR`), or `over-budget`.
+- `TEST_BUDGET` (`scripts/run_tests.js`): `TEST_BUDGET=off` disables the per-file timing ceilings in `test/timing_budget.json` (local debugging only). The runner also fails a file as `leak` (live handles at exit, unless in `HANDLE_LEAK_ALLOWLIST` with a reason), `dirty` (anything left in the file's private per-file `TMPDIR`), or `over-budget`. The whole run also fails if it leaves new `git status` entries in the repo, or if `git status` itself fails.
 - Convention: any new timer or network call in browser-side code gets a `window.__copilot*` handle so the jsdom harnesses can control it.
 
 ## Finishing a run

@@ -59,12 +59,9 @@ function stripLeakSentinel(text) {
 }
 
 function gitStatusSnapshot(repoRoot) {
-  try {
-    const out = execFileSync('git', ['status', '--no-optional-locks', '--porcelain'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.split('\n').filter(Boolean);
-  } catch (_) {
-    return [];
-  }
+  // Throws on any git failure: a guard that cannot look must not report pass.
+  const out = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return out.split('\n').filter(Boolean);
 }
 
 // Lists every entry in the per-file private TMPDIR (nothing else can write there).
@@ -77,8 +74,9 @@ function tmpSnapshot(dir) {
   }
 }
 
-function snapshotState(repoRoot, tmpDir) {
-  return { git: gitStatusSnapshot(repoRoot), tmp: tmpSnapshot(tmpDir) };
+// Per-file state is the private TMPDIR only; git status is compared once around the whole run.
+function snapshotState(tmpDir) {
+  return { git: [], tmp: tmpSnapshot(tmpDir) };
 }
 
 // Entries present in `after` but not in `before`.
@@ -198,7 +196,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
 
     const privateTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-tmp-'));
     const removePrivateTmp = () => fs.rmSync(privateTmp, { recursive: true, force: true });
-    const before = snapshotState(repoRoot, privateTmp);
+    const before = snapshotState(privateTmp);
     let stderrText = '';
     const stdoutChunks = [];
     const stderrVisibleChunks = [];
@@ -294,7 +292,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
         rawOutcome: outcome,
         elapsedMs,
         leaks: parseLeakSentinel(stderrText),
-        diff: diffSnapshots(before, snapshotState(repoRoot, privateTmp)),
+        diff: diffSnapshots(before, snapshotState(privateTmp)),
         budget: opts.budget,
         budgetOff: opts.budgetOff,
         allowlist: opts.allowlist || HANDLE_LEAK_ALLOWLIST,
@@ -337,7 +335,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
 }
 
 async function runTests(files, options = {}) {
-  const repoRoot = path.resolve(__dirname, '..');
+  const repoRoot = options.repoRoot || path.resolve(__dirname, '..');
   const timeoutMs = (process.env.TEST_TIMEOUT_MS && parseInt(process.env.TEST_TIMEOUT_MS, 10) > 0)
     ? parseInt(process.env.TEST_TIMEOUT_MS, 10)
     : DEFAULT_TIMEOUT_MS;
@@ -353,6 +351,7 @@ async function runTests(files, options = {}) {
 
   const budgetOff = options.budgetOff !== undefined ? options.budgetOff : process.env.TEST_BUDGET === 'off';
   const budget = options.budget || (budgetOff ? {} : loadBudget());
+  const gitBefore = gitStatusSnapshot(repoRoot);
   const preloadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-preload-'));
   const preloadPath = path.join(preloadDir, 'leak_preload.js');
   fs.writeFileSync(preloadPath, leakPreloadSource());
@@ -377,6 +376,11 @@ async function runTests(files, options = {}) {
     fs.rmSync(preloadDir, { recursive: true, force: true });
   }
 
+  // Whole-run comparison: with parallel workers a per-file diff would blame every overlapping file.
+  const newRepoFiles = diffSnapshots({ git: gitBefore, tmp: [] }, { git: gitStatusSnapshot(repoRoot), tmp: [] }).git;
+  if (newRepoFiles.length) {
+    console.error(`GUARD: the test run left new repo file(s): ${newRepoFiles.join(', ')}`);
+  }
   const totalElapsedMs = Date.now() - totalStartTime;
 
   console.log('\n--- Test Summary ---');
@@ -386,7 +390,7 @@ async function runTests(files, options = {}) {
   }
   console.log(`Total: ${totalElapsedMs}ms`);
 
-  const allPassed = results.length > 0 && results.every((r) => r.outcome === 'pass');
+  const allPassed = newRepoFiles.length === 0 && results.length > 0 && results.every((r) => r.outcome === 'pass');
   return { allPassed, results, totalElapsedMs };
 }
 
