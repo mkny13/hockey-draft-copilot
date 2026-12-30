@@ -81,7 +81,7 @@ The `config.scoring`, `config.weights` and `config.model` blocks in `draft_data.
 - **Center (`C`) & Forward (`F`) League Mapping**:
   - Skaters are mapped to Center (`C`) and Forward (`F`) positions (all LW, RW, and W players map to `F`).
   - Dual-eligible players (`C, F`) receive multi-position optionality and are never penalized if either starting slot is open.
-- **Roster limits** come from the league config: starters `C2 F6 D6 G2`, plus a shared flex pool of `UTIL 1 + BN 5`. Pure centers spill into `F` once `C` is full.
+- **Roster limits** come from the league config: starters `C2 F6 D6 G2`, plus a shared flex pool of `UTIL 1 + BN 5`. Pure centers spill into `F` once `C` is full; once `C` is full and `F` is open, any `C`-eligible skater is priced against forward replacement rather than center replacement.
 - **Diminishing returns** ($\text{Adj\_VORP} = \text{VORP} \times m$, never applied to negative VORP):
   - Open starter slot at any eligible position: **100%**
   - Overflow into the `UTIL` slot (one skater; goalies cannot use it): **100%**

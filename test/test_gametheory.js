@@ -1406,4 +1406,43 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ Must-fill shortlist and pair planner with negative-VORP open slots (#299) pass');
 }
 
+// C-eligible player spilling into open F slot is priced against forward replacement (#297)
+{
+  const limits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+  const spillRows = [
+    { n: 'Third C', p: ['C'], vorp: 144, fp: 315, adp: 50, rank: 1 },
+    { n: 'Top F', p: ['F'], vorp: 149, fp: 404, adp: 50, rank: 2 },
+    { n: 'Low C', p: ['C'], vorp: 49, fp: 220, adp: 200, rank: 3 },
+    { n: 'Neg C', p: ['C'], vorp: -10, fp: 161, adp: 250, rank: 4 },
+    { n: 'F Repl', p: ['F'], vorp: 0, fp: 255, adp: 300, rank: 5 }
+  ];
+
+  // 1. With C full (2/2) and F open (2/6), C-eligible players are priced vs F replacement (255 FP)
+  const cFullRes = GT.evaluateBoard(spillRows, {
+    currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {},
+    rosterCounts: { C: 2, F: 2, D: 2, G: 0, total: 6 }, rosterLimits: limits
+  });
+  const thirdC = cFullRes.availableRows.find((r) => r.name === 'Third C');
+  const topF = cFullRes.availableRows.find((r) => r.name === 'Top F');
+  const lowC = cFullRes.availableRows.find((r) => r.name === 'Low C');
+  const negC = cFullRes.availableRows.find((r) => r.name === 'Neg C');
+
+  assert.strictEqual(thirdC.adjVorp, 60, `With C full and F open, Third C (315 FP) vs 255 F repl should be 60, got ${thirdC.adjVorp}`);
+  assert.strictEqual(topF.adjVorp, 149, 'Top F keeps his forward VORP');
+  assert.strictEqual(topF.adjVorp - thirdC.adjVorp, 404 - 315, 'Top F beats Third C by their FP gap (89)');
+  assert.strictEqual(lowC.adjVorp, 0, 'Positive rawVorp below F replacement is floored at 0');
+  assert.strictEqual(negC.adjVorp, -10, 'Negative rawVorp is left unchanged');
+
+  // 2. With C open (1/2), C-eligible values are unchanged
+  const cOpenRes = GT.evaluateBoard(spillRows, {
+    currentPick: 30, slot: 8, teams: 8, drafted: {}, mine: {},
+    rosterCounts: { C: 1, F: 2, D: 2, G: 0, total: 5 }, rosterLimits: limits
+  });
+  assert.strictEqual(cOpenRes.availableRows.find((r) => r.name === 'Third C').adjVorp, 144, 'With C open, Third C keeps his C VORP');
+  assert.strictEqual(cOpenRes.availableRows.find((r) => r.name === 'Low C').adjVorp, 49, 'With C open, Low C keeps his C VORP');
+  assert.strictEqual(cOpenRes.availableRows.find((r) => r.name === 'Neg C').adjVorp, -10, 'With C open, Neg C keeps -10');
+
+  console.log('✓ C-eligible spill into open F slot priced against forward replacement (#297) passes');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

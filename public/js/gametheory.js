@@ -326,12 +326,15 @@
     return repl;
   }
 
-  /** Value of a player for my roster now: VORP, or FP over a forward when he would only fill UTIL. */
+  /** Value of a player for my roster now: VORP, or FP over a forward when a C spills into F or a skater would only fill UTIL. */
   function valueForRoster(positions, rawVorp, fp, counts, limits, mult, skaterRepl) {
     var base = rawVorp;
-    if (skaterRepl !== null && skaterRepl !== undefined && fp && fillsOnlyUtil(positions, counts, limits)) {
-      var utilValue = fp - skaterRepl;
-      base = rawVorp >= 0 ? Math.max(0, Math.min(rawVorp, utilValue)) : rawVorp;
+    var cSpillsToF = limits && limits.F && positions && positions.indexOf('C') !== -1 &&
+      ((counts && counts.C) || 0) >= getSlotLimit(limits, 'C', 4) &&
+      ((counts && counts.F) || 0) < limits.F;
+    if (skaterRepl !== null && skaterRepl !== undefined && fp && (cSpillsToF || fillsOnlyUtil(positions, counts, limits))) {
+      var replValue = fp - skaterRepl;
+      base = rawVorp >= 0 ? Math.max(0, Math.min(rawVorp, replValue)) : rawVorp;
     }
     return discountVorp(base, mult);
   }
