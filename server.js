@@ -67,7 +67,6 @@ function findPlayer(name) {
 
 // --- Request Validation Helpers ---
 const ALLOWED_POS = new Set(['C', 'LW', 'RW', 'W', 'F', 'D', 'G']);
-const KNOWN_ROSTER_KEYS = new Set(['C', 'F', 'D', 'G', 'UTIL', 'FLEX']);
 
 function validatePickName(name) {
   if (typeof name !== 'string') return null;
@@ -284,7 +283,6 @@ function makeDefaultState() {
     drafted: {}, // name -> true
     mine: {},    // name -> true
     pickHistory: [], // array of { pickNumber, name, team, pos, isMine, timestamp }
-    resetId: Date.now(),
     revision: stateRevision,
     bootId: BOOT_ID
   };
@@ -319,7 +317,6 @@ function sanitizeLoadedState(loaded, defaults) {
       reset.push('pickHistory');
     }
   }
-  if (loaded.resetId !== undefined) out.resetId = loaded.resetId;
   // Never let the counter sit at or below a recorded pick number (e.g. a malformed currentPick)
   if (out.pickHistory && out.pickHistory.length) {
     let maxNum = 0;
@@ -734,13 +731,12 @@ app.post('/api/reset', (req, res) => {
   draftState.drafted = {};
   draftState.mine = {};
   draftState.pickHistory = [];
-  draftState.resetId = Date.now();
   bumpState();
   refreshIntegrity();
   saveState();
 
-  broadcast('RESET', { resetId: draftState.resetId });
-  console.log(`[RESET] Draft board cleared (Reset ID: ${draftState.resetId}).`);
+  broadcast('RESET', {});
+  console.log('[RESET] Draft board cleared.');
 
   res.json({ success: true, state: draftState });
 });
@@ -750,20 +746,9 @@ app.get('/api/report', (req, res) => {
   try {
     const players = loadPlayers();
     const report = GameTheory.gradeDraft(draftState.pickHistory, players, {
-      rosterLimits: draftState.rosterLimits,
-      slot: draftState.slot,
-      teams: draftState.teams
+      rosterLimits: draftState.rosterLimits
     });
-    res.json({
-      success: true,
-      report: report,
-      meta: {
-        slot: draftState.slot,
-        teams: draftState.teams,
-        totalPicks: draftState.pickHistory.length,
-        generatedAt: new Date().toISOString()
-      }
-    });
+    res.json({ success: true, report });
   } catch (err) {
     console.error('Error generating post-draft report:', err);
     res.status(500).json({ error: 'Failed to generate post-draft report' });
@@ -777,31 +762,10 @@ function validateBoundedSetting(raw, parse, min, max, message) {
   return v === null ? { error: message } : { value: v };
 }
 
-// Keep known roster keys with integer values; non-integers and unknown keys are ignored.
-function validateRosterLimits(rosterLimits) {
-  if (rosterLimits === undefined) return { value: undefined };
-  if (typeof rosterLimits !== 'object' || rosterLimits === null || Array.isArray(rosterLimits)) {
-    return { error: 'rosterLimits must be an object' };
-  }
-  const filtered = {};
-  for (const [key, rawVal] of Object.entries(rosterLimits)) {
-    if (!KNOWN_ROSTER_KEYS.has(key)) continue;
-    const val = typeof rawVal === 'number'
-      ? rawVal
-      : (typeof rawVal === 'string' && /^-?\d+$/.test(rawVal.trim()) ? parseInt(rawVal.trim(), 10) : NaN);
-    if (!Number.isInteger(val)) continue;
-    if (val < 0 || val > 50) {
-      return { error: `rosterLimits.${key} must be an integer between 0 and 50` };
-    }
-    filtered[key] = val;
-  }
-  return { value: filtered };
-}
-
 // Pure: validates a /api/settings body against the current state (reads current.teams only).
 // Returns { ok: true, settings } with only the supplied fields, or { ok: false, error }.
 function validateSettings(body, current) {
-  const { slot, teams, stdDev, currentPick, rosterLimits } = body || {};
+  const { slot, teams, stdDev, currentPick } = body || {};
   const t = validateBoundedSetting(teams, parseBoundedInt, 2, 32, 'teams must be an integer between 2 and 32');
   if (t.error) return { ok: false, error: t.error };
   const effectiveTeams = t.value !== undefined ? t.value : current.teams;
@@ -811,11 +775,9 @@ function validateSettings(body, current) {
   if (sd.error) return { ok: false, error: sd.error };
   const cp = validateBoundedSetting(currentPick, parseBoundedInt, 1, 2000, 'currentPick must be an integer between 1 and 2000');
   if (cp.error) return { ok: false, error: cp.error };
-  const rl = validateRosterLimits(rosterLimits);
-  if (rl.error) return { ok: false, error: rl.error };
   return {
     ok: true,
-    settings: { teams: t.value, slot: s.value, stdDev: sd.value, currentPick: cp.value, rosterLimits: rl.value }
+    settings: { teams: t.value, slot: s.value, stdDev: sd.value, currentPick: cp.value }
   };
 }
 
@@ -824,16 +786,13 @@ app.post('/api/settings', (req, res) => {
   if (!v.ok) {
     return res.status(400).json({ error: v.error });
   }
-  const { teams: newTeams, slot: newSlot, stdDev: newStdDev, currentPick: newCurrentPick, rosterLimits: filteredRosterLimits } = v.settings;
+  const { teams: newTeams, slot: newSlot, stdDev: newStdDev, currentPick: newCurrentPick } = v.settings;
 
   if (newTeams !== undefined) draftState.teams = newTeams;
   if (newSlot !== undefined) draftState.slot = newSlot;
   else draftState.slot = Math.min(Math.max(1, draftState.slot), draftState.teams);
   if (newStdDev !== undefined) draftState.stdDev = newStdDev;
   if (newCurrentPick !== undefined) draftState.currentPick = newCurrentPick;
-  if (filteredRosterLimits !== undefined) {
-    draftState.rosterLimits = { ...draftState.rosterLimits, ...filteredRosterLimits };
-  }
 
   // A manual counter jump can open or close gaps below it
   bumpState();

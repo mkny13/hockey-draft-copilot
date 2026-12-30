@@ -26,7 +26,7 @@
     slot: 8,
     teams: 8,
     stdDev: 7.0,
-    rosterLimits: { C: 4, LW: 4, RW: 4, D: 4, G: 2 },
+    rosterLimits: { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 },
     drafted: {},
     mine: {},
     pickHistory: [],
@@ -144,11 +144,7 @@
         // Every broadcast type (PICK_MADE, PICK_UNDONE, PICK_REPAIRED, RESET,
         // SETTINGS_UPDATED, INIT_STATE) carries the full state; apply it uniformly.
         if (msg.state) {
-          applyServerState(msg.state, msg.type === "INIT_STATE");
-        }
-        // Fall back to the evaluation snapshot's integrity field if state omitted it
-        if ((!msg.state || !msg.state.pickHistoryIntegrity) && msg.evaluation && msg.evaluation.pickHistoryIntegrity) {
-          state.pickHistoryIntegrity = msg.evaluation.pickHistoryIntegrity;
+          applyServerState(msg.state);
         }
         if (msg.state || msg.evaluation) {
           recomputeAndRender();
@@ -384,7 +380,7 @@
     return isNaN(n) ? null : n;
   }
 
-  function isStaleState(s, isInit) {
+  function isStaleState(s) {
     if (!lastApplied || s.revision === undefined || s.bootId === undefined) return false;
     if (s.bootId === lastApplied.bootId) return s.revision < lastApplied.revision;
     if (retiredBoots[s.bootId]) return true;
@@ -392,9 +388,9 @@
     return a !== null && b !== null && a < b;
   }
 
-  function applyServerState(s, isInit) {
+  function applyServerState(s) {
     if (!s) return;
-    if (isStaleState(s, isInit)) return;
+    if (isStaleState(s)) return;
     if (s.revision !== undefined && s.bootId !== undefined) {
       if (lastApplied && lastApplied.bootId !== s.bootId) retiredBoots[lastApplied.bootId] = true;
       lastApplied = { bootId: s.bootId, revision: s.revision };
@@ -1590,7 +1586,10 @@
       if (e.key === "/") {
         e.preventDefault();
         filterSearch.focus();
-      } else if (e.key === "u" || (e.metaKey && e.key === "z")) {
+      } else if (
+        (e.key === "u" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) ||
+        (e.metaKey && e.key === "z")
+      ) {
         e.preventDefault();
         undoLastPick();
       }
