@@ -521,3 +521,9 @@ console.log('ALL DOCS TESTS PASSED!');
   assert(seamsSection.includes('`' + intervalName + '`'),
     `AGENTS.md "Test seams" does not name background.js ${intervalName}`);
 }
+
+// The config.scoring/weights/model blocks in draft_data.json are provenance, not settings.
+for (const key of ['scoring', 'weights', 'model']) {
+  assert(readmeMd.split('\n').some((l) => l.includes('`config.' + key + '`') && /not settings/.test(l)),
+    `README.md does not say config.${key} is not a setting`);
+}

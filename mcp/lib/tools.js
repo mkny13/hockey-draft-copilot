@@ -36,9 +36,8 @@ const sub = (a, b) => (typeof a === 'number' && typeof b === 'number' ? a - b : 
 
 // Tracks asOf/stale across every fetch a handler makes.
 function track(deps) {
-  const state = { fetchedAt: null, stale: false, calls: 0 };
+  const state = { fetchedAt: null, stale: false };
   const note = (r) => {
-    state.calls++;
     if (r.fetchedAt != null && (state.fetchedAt == null || r.fetchedAt < state.fetchedAt)) state.fetchedAt = r.fetchedAt;
     if (r.stale) state.stale = true;
     return r;
@@ -162,7 +161,6 @@ function goalieComputed(mp) {
   c.gsax60_low = div(c.gsax_low, hours);
   c.gsax60_medium = div(c.gsax_medium, hours);
   c.gsax60_high = div(c.gsax_high, hours);
-  c.sv_pct_mp = mp.ongoal ? 1 - mp.goals / mp.ongoal : null;
   return c;
 }
 

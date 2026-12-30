@@ -15,7 +15,7 @@ const team = z.string().optional().describe('Team abbreviation, e.g. EDM (aliase
 const fields = z.array(z.string()).optional().describe('Source column names to return (MoneyPuck or NHL names, computed fields like gsax). Prefix mp. or nhl. to force a source. Default: a sensible set.');
 const sort = z.string().optional().describe('Any numeric column to sort by (returned or not)');
 const order = z.enum(['asc', 'desc']).optional().describe('Sort order (default desc)');
-const limit = z.number().int().optional().describe('Rows to return (default 25, max 200)');
+const limit = z.number().int().optional().describe('Rows to return (default 25; 32 for team_stats and standings; max 200)');
 const minGp = z.number().int().optional().describe('Minimum games played (default 1)');
 
 const SPECS = {

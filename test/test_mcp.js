@@ -151,6 +151,13 @@ process.exitCode = 1;
     assert(row.gsax_high != null);
     assert(!('bogus' in row));
     assert.deepStrictEqual(f.warnings, ['unknown field: bogus']);
+    // a removed, undocumented computed column is now unknown (#287); split so a grep for it stays clean
+    const removed = ['sv', 'pct', 'mp'].join('_');
+    const gone = await tools.goalie_stats({ season: 2025, fields: [removed] }, deps);
+    assert.deepStrictEqual(gone.warnings, [`unknown field: ${removed}`]);
+    // the advertised limit default matches team_stats and standings, which default to 32
+    const serverSrc = fs.readFileSync(path.join(root, 'mcp/server.js'), 'utf8');
+    assert(serverSrc.includes('Rows to return (default 25; 32 for team_stats and standings; max 200)'));
     // past season never expires
     const { deps: d2, calls } = makeDeps();
     await tools.goalie_stats({ season: 2024 }, d2);
