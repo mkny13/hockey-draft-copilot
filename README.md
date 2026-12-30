@@ -46,6 +46,8 @@ After pulling new code, click **Reload** on the extension and refresh the draft 
 
 **Data note:** the bundled `draft_data.json` is a **sample board**: real names, teams, positions and ESPN ADP, but synthetic FP/VORP/tier values, so recommendations are illustrative. To get real recommendations, save your own board export (same format, including `config.league.slots`) as `draft_data.local.json` in the repo root. It is gitignored and the server prefers it over the sample. ESPN ADP is refreshable with `node scripts/ingest_espn_adp.js <saved-hashtag-hockey.html>`; the path can instead come from the `HASHTAG_HTML` environment variable.
 
+The `config.scoring`, `config.weights` and `config.model` blocks in `draft_data.json` record how the sample values were made; they are not settings, and nothing reads them.
+
 ---
 
 # For developers

@@ -27,16 +27,9 @@ function resolveSeason(season, deps) {
 const seasonId = (season) => `${season}${season + 1}`;
 const ttlFor = (season, base, deps) => (season < currentSeason(deps.now) ? Infinity : base);
 
-const parsedCache = new WeakMap();
 async function csvRows(deps, url, ttl) {
-  let m = parsedCache.get(deps);
-  if (!m) { m = new Map(); parsedCache.set(deps, m); }
   const r = await deps.fetchText(url, { ttl });
-  const hit = m.get(url);
-  if (hit && hit.body === r.body) return { rows: hit.rows, fetchedAt: r.fetchedAt, stale: r.stale };
-  const rows = parseCsv(r.body);
-  m.set(url, { body: r.body, rows });
-  return { rows, fetchedAt: r.fetchedAt, stale: r.stale };
+  return { rows: parseCsv(r.body), fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
 // URL builders (shared with scripts/check_upstream_shapes.js and the fixture manifest).

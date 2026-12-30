@@ -149,7 +149,6 @@ or not.
   schedule 1 h; any past season never expires.
 - On fetch failure (network, non-2xx, 20 s timeout): a cached copy, however old, is returned with
   `stale: true`. With no cache the tool returns an MCP error naming the URL and status.
-- Parsed CSVs are memoized in memory per process.
 - No background refresh; fetches happen only on demand.
 
 ## 7. Names and teams
