@@ -154,7 +154,7 @@ node scripts/mock_draft.js --slots 1-8 --sims 20     # Monte Carlo across draft 
 ```
 `--seed N` (default `1`) changes the random seed; runs with the same seed are deterministic.
 
-The Co-Pilot's recommended pick drives one team; the other seven draft from ESPN ADP with per-team noise (±7) and fill their starting slots like real teams. Each sim is also run with a noise-free pure-ADP drafter at the same slot, so the lineup-points difference isolates what the engine adds. Results on the bundled sample board (measured 2026-10-01 with `--slots 1-8 --sims 12`, seed 1): the engine averages a 1.0-1.2 finish in every slot and beats the ADP drafter by roughly +210 to +446 lineup points per slot. Rerun the command after engine changes; these numbers will drift. Caveat: the opponents' ±7 noise matches the engine's own survival model, and the sample board's values are derived from ADP, so real drafters and real projections will behave differently.
+The Co-Pilot's recommended pick drives one team; the other seven draft from ESPN ADP with per-team noise (±7) and fill their starting slots like real teams. Each sim is also run with a noise-free pure-ADP drafter at the same slot, so the lineup-points difference isolates what the engine adds. Results on the bundled sample board (measured 2026-12-30 with `--slots 1-8 --sims 12`, seed 1, with the live app's room calibration active): the engine averages a 1.0-1.3 finish in every slot and beats the ADP drafter by roughly +238 to +411 lineup points per slot. Rerun the command after engine changes; these numbers will drift. Caveat: the opponents' ±7 noise matches the engine's own survival model, and the sample board's values are derived from ADP, so real drafters and real projections will behave differently.
 
 ---
 

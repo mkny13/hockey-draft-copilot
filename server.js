@@ -48,6 +48,12 @@ function leagueRosterLimits() {
   };
 }
 
+// Team count from the league config baked into the board data (integer in 2..32, else 8)
+function leagueTeams() {
+  const raw = loadData().config && loadData().config.league && loadData().config.league.teams;
+  return parseBoundedInt(raw, 2, 32) ?? 8;
+}
+
 function normName(s) {
   return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -267,10 +273,11 @@ function bumpState() {
 // Default draft state factory: produces fresh sub-objects every time
 function makeDefaultState() {
   bumpState();
+  const teams = leagueTeams();
   return {
     currentPick: 1,
-    slot: 8,
-    teams: 8,
+    slot: Math.min(8, teams),
+    teams,
     stdDev: 7.0,
     rosterLimits: leagueRosterLimits(),
     drafted: {}, // name -> true
