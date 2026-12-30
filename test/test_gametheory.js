@@ -972,13 +972,17 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert(b2b.liveProtocol.headline.includes('BACK-TO-BACK') && b2b.liveProtocol.headline.includes(b2b.pair.second.name));
   assert(b2b.liveProtocol.subtext.startsWith('Nobody picks between your two turns, so plan them as one. Best pair EV '));
   assert(b2b.pair.runnerUp && b2b.pair.ev >= b2b.pair.runnerUp.ev, 'Best pair must not lose to the runner-up');
+  assert(b2b.availableRows.every((r) => r.survivalProb === 1), 'Every available row has survivalProb === 1 at slot 8 pick 8 (nobody picks before #9)');
+  assert(b2b.allRows.filter((r) => r.isDrafted).every((r) => r.survivalProb === 0), 'Drafted rows remain at survivalProb === 0 at the snake turn');
   const b2bSecond = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 9 }, b2bOpts));
   assert.strictEqual(b2bSecond.pair, null, 'The second of the two picks is an ordinary single pick');
+  assert(b2bSecond.availableRows.some((r) => r.adp !== null && r.adp <= 20 && r.survivalProb < 1), 'Slot 8 pick 9 uses normal (< 1) survival odds for top-ADP players');
   const nextPair = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 24 }, b2bOpts));
   assert(nextPair.pair, 'Slot 8 gets a pair at every round turn (#24 + #25)');
   assert.strictEqual(nextPair.pair.nextTurn, 40);
   const slot1 = GT.evaluateBoard(rawData.players, Object.assign({}, b2bOpts, { slot: 1, currentPick: 16, drafted: {} }));
   assert(slot1.pair, 'Slot 1 plans #16 + #17 as a pair');
+  assert(slot1.availableRows.every((r) => r.survivalProb === 1), 'Every available row has survivalProb === 1 at slot 1 pick 16 (nobody picks before #17)');
   console.log('✓ Back-to-back pair planning (ported 40e37b5) passes');
 
   // (a) Hand-built pool where the single-pick greedy pair differs from the joint plan.

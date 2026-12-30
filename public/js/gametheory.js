@@ -473,9 +473,9 @@
 
     var posArray = r.pos || r.p || [];
     var room = ctx.calibration ? (ctx.calibration.byPos[posArray[0]] || ctx.calibration.all) : null;
-    var surv = isDrafted ? 0 : (room
+    var surv = isDrafted ? 0 : (ctx.noPickBetween ? 1 : (room
       ? pSurvive(targetTurn, adpNum, room.sd, room.mean, ctx.currentPick)
-      : pSurvive(targetTurn, adpNum, stdDev));
+      : pSurvive(targetTurn, adpNum, stdDev)));
     var mult = applyMustFillCap(getDiminishingMultiplier(posArray, rosterCounts, rosterLimits), posArray, mustFill);
     var rawVorp = (typeof r.vorp === "number" && !isNaN(r.vorp))
       ? r.vorp
@@ -773,7 +773,8 @@
       draftedSet: draftedSet, mineSet: mineSet, rosterCounts: rosterCounts,
       rosterLimits: rosterLimits, mustFill: getMustFillGroups(rosterCounts, rosterLimits),
       dynamicCliffs: dynamicCliffs, targetTurn: phase.targetTurn, stdDev: stdDev,
-      skaterRepl: skaterRepl, calibration: calibration, currentPick: currentPick
+      skaterRepl: skaterRepl, calibration: calibration, currentPick: currentPick,
+      noPickBetween: phase.onTheClock && phase.targetTurn === currentPick + 1
     };
 
     var evaluatedRows = [], availableRows = [];
