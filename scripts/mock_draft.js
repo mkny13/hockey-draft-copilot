@@ -18,11 +18,7 @@ const players = data.players;
 const slotsCfg = data.config.league.slots;
 const TEAMS = data.config.league.teams;
 const ROUNDS = Object.values(slotsCfg).reduce((a, b) => a + b, 0);
-const LIMITS = {
-  C: slotsCfg.C, F: slotsCfg.F, D: slotsCfg.D, G: slotsCfg.G,
-  UTIL: slotsCfg.UTIL || 0,
-  FLEX: (slotsCfg.UTIL || 0) + (slotsCfg.BN || 0)
-};
+const LIMITS = GT.buildRosterLimits(slotsCfg);
 const ADP_NOISE = 7.0;
 
 function args() {

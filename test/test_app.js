@@ -1458,6 +1458,43 @@ process.exitCode = 1;
     console.log('✓ Header selects dynamically support teams 14 / slot 14 and teams 7 / slot 7');
   }
 
+  // Zero-slot C0 card and derived roster-total-count (#290)
+  {
+    for (const tc of [
+      {
+        label: 'C0/F8/D6/G2/UTIL1/FLEX6',
+        rosterLimits: { C: 0, F: 8, D: 6, G: 2, UTIL: 1, FLEX: 6 },
+        cardId: 'count-c',
+        cardText: '0 / 0',
+        totalText: '0 / 22'
+      },
+      {
+        label: 'C2/F4/D4/G2/UTIL0/FLEX4',
+        rosterLimits: { C: 2, F: 4, D: 4, G: 2, UTIL: 0, FLEX: 4 },
+        cardId: 'count-f',
+        cardText: '0 / 4',
+        totalText: '0 / 16'
+      }
+    ]) {
+      const zeroState = {
+        currentPick: 1, slot: 8, teams: 8, stdDev: 7.0,
+        rosterLimits: tc.rosterLimits,
+        drafted: {}, mine: {}, pickHistory: [],
+        revision: 1, bootId: 'boot-zero'
+      };
+      const w = makeAppWindow(undefined, zeroState);
+      w.eval(gametheoryJs);
+      w.eval(appJs);
+      const doc = w.document;
+      await waitFor(() => doc.getElementById('board-tbody')?.children.length > 0, { message: `board rendered for ${tc.label}` });
+
+      assert.strictEqual(doc.getElementById(tc.cardId).textContent, tc.cardText, `${tc.label}: #${tc.cardId} shows ${tc.cardText}`);
+      assert.strictEqual(doc.getElementById('roster-total-count').textContent, tc.totalText, `${tc.label}: #roster-total-count shows ${tc.totalText}`);
+      w.close();
+    }
+    console.log('✓ App UI renders 0 / 0 for C0 and derives #roster-total-count from state.rosterLimits');
+  }
+
   console.log('ALL APP TESTS PASSED!');
   process.exitCode = 0;
 })().catch((err) => {

@@ -1060,7 +1060,7 @@
   function renderPositionCard(p, rosterCounts, limits, flexUsed, flexTotal) {
     var upper = p.toUpperCase();
     var count = rosterCounts[upper] || 0;
-    var limit = limits[upper] || 4;
+    var limit = (typeof limits[upper] === "number" && !isNaN(limits[upper])) ? limits[upper] : 4;
     var card = document.getElementById("card-pos-" + p);
     var countSpan = document.getElementById("count-" + p);
     var warnDiv = document.getElementById("warn-" + p);
@@ -1138,8 +1138,7 @@
 
     var totals = summarizeMyPicks(getEvalRowMap());
 
-    var leagueSlots = (state.draftData && state.draftData.config && state.draftData.config.league && state.draftData.config.league.slots) || {};
-    var totalSlots = Object.keys(leagueSlots).reduce(function (sum, k) { return sum + (leagueSlots[k] || 0); }, 0);
+    var totalSlots = (limits.C || 0) + (limits.F || 0) + (limits.D || 0) + (limits.G || 0) + (limits.FLEX || 0);
     document.getElementById("roster-total-count").textContent = totals.drafted + " / " + (totalSlots || 18);
     document.getElementById("stat-total-vorp").textContent = totals.vorp.toFixed(1);
 

@@ -1274,4 +1274,53 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ Engine clean-ups from audit #262 (#305) pass');
 }
 
+// buildRosterLimits & C0/LW/RW/W zero-slot handling (#290)
+{
+  assert.strictEqual(typeof GT.buildRosterLimits, 'function', 'GT.buildRosterLimits is exported');
+
+  const c0Limits = GT.buildRosterLimits({ C: 0, F: 8, D: 6, G: 2, UTIL: 1, BN: 5 });
+  assert.deepStrictEqual(c0Limits, { C: 0, F: 8, D: 6, G: 2, UTIL: 1, FLEX: 6 }, 'C0 board keeps C: 0');
+  assert.strictEqual(c0Limits.C + c0Limits.F + c0Limits.D + c0Limits.G + c0Limits.FLEX, 22, 'C0 board sums to 22');
+
+  const wingLimits = GT.buildRosterLimits({ C: 2, LW: 2, RW: 2, F: 0, D: 4, G: 2, BN: 4 });
+  assert.deepStrictEqual(wingLimits, { C: 2, F: 4, D: 4, G: 2, UTIL: 0, FLEX: 4 }, 'LW/RW/W fold into F when F is 0');
+  assert.strictEqual(wingLimits.C + wingLimits.F + wingLimits.D + wingLimits.G + wingLimits.FLEX, 16, 'LW/RW/F0 board sums to 16');
+
+  const sampleLimits = GT.buildRosterLimits(rawData.config.league.slots);
+  assert.deepStrictEqual(sampleLimits, { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 }, 'Sample board limits unchanged');
+
+  assert.deepStrictEqual(GT.buildRosterLimits({}), { C: 3, F: 5, D: 4, G: 2, UTIL: 0, FLEX: 0 }, 'Empty slots use defaults');
+
+  // C0 league: must-fill never includes C, pure C spills to F, diminishing multiplier respects 0 limit
+  const mustFill = GT.getMustFillGroups({ C: 0, F: 7, D: 6, G: 2, total: 21 }, c0Limits);
+  assert.deepStrictEqual(mustFill, ['F'], 'C0 league must-fill only includes F, never C');
+
+  const c0Counts = GT.getRosterCounts([
+    { isMine: true, pos: ['C'] },
+    { isMine: true, pos: ['C', 'F'] }
+  ], c0Limits);
+  assert.deepStrictEqual(c0Counts, { C: 0, F: 2, D: 0, G: 0, total: 2 }, 'C0 league spills pure C and C/F picks to F');
+
+  const c0DimBench = GT.getDiminishingMultiplier(['C'], { C: 0, F: 9, D: 6, G: 2, total: 17 }, c0Limits);
+  assert.strictEqual(c0DimBench, 0.3, 'C0 league treats C as capped (BENCH_VALUE) once F and UTIL are full');
+
+  const c0Grade = GT.gradeDraft(
+    [
+      { pickNumber: 1, name: 'Wing1', pos: ['F'], isMine: true },
+      { pickNumber: 2, name: 'Def1', pos: ['D'], isMine: true },
+      { pickNumber: 3, name: 'Goal1', pos: ['G'], isMine: true }
+    ],
+    [
+      { name: 'Wing1', pos: ['F'], vorp: 100, adp: { espn: 1 } },
+      { name: 'Def1', pos: ['D'], vorp: 80, adp: { espn: 2 } },
+      { name: 'Goal1', pos: ['G'], vorp: 70, adp: { espn: 3 } }
+    ],
+    { teams: 8, slot: 1, rosterLimits: { C: 0, F: 1, D: 1, G: 1, UTIL: 0, FLEX: 0 } }
+  );
+  const cSlotBalance = c0Grade.positionalBalance.slots.find((s) => s.pos === 'C');
+  assert.strictEqual(cSlotBalance.status, 'FILLED', 'C0 position with 0 drafted is FILLED, not EMPTY (critical)');
+
+  console.log('✓ buildRosterLimits and zero-slot handling (#290) pass');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');

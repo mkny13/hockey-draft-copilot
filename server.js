@@ -41,11 +41,7 @@ function loadPlayers() {
 // Starting-slot limits (C/F/D/G) from the league config baked into the board data
 function leagueRosterLimits() {
   const slots = (loadData().config && loadData().config.league && loadData().config.league.slots) || {};
-  return {
-    C: slots.C || 3, F: slots.F || 5, D: slots.D || 4, G: slots.G || 2,
-    UTIL: slots.UTIL || 0,
-    FLEX: (slots.UTIL || 0) + (slots.BN || 0) // UTIL (skater) then bench
-  };
+  return GameTheory.buildRosterLimits(slots);
 }
 
 // Team count from the league config baked into the board data (integer in 2..32, else 8)
