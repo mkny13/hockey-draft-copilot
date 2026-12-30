@@ -154,6 +154,41 @@
     return "Flat";
   }
 
+  function isNumericLimit(v) {
+    return typeof v === 'number' && !isNaN(v);
+  }
+
+  function getSlotLimit(limits, key, def) {
+    return (limits && isNumericLimit(limits[key])) ? limits[key] : def;
+  }
+
+  /**
+   * Derives normalized roster limits from league slot config, preserving
+   * explicit 0s and folding LW/RW/W slots into F.
+   */
+  function buildRosterLimits(slots) {
+    slots = slots || {};
+    var c = getSlotLimit(slots, 'C', 3);
+    var hasForward = isNumericLimit(slots.F) || isNumericLimit(slots.LW) ||
+      isNumericLimit(slots.RW) || isNumericLimit(slots.W);
+    var f = hasForward
+      ? (getSlotLimit(slots, 'F', 0) + getSlotLimit(slots, 'LW', 0) +
+         getSlotLimit(slots, 'RW', 0) + getSlotLimit(slots, 'W', 0))
+      : 5;
+    var d = getSlotLimit(slots, 'D', 4);
+    var g = getSlotLimit(slots, 'G', 2);
+    var util = getSlotLimit(slots, 'UTIL', 0);
+    var bn = getSlotLimit(slots, 'BN', 0);
+    return {
+      C: c,
+      F: f,
+      D: d,
+      G: g,
+      UTIL: util,
+      FLEX: util + bn
+    };
+  }
+
   // Value of a player who only makes the bench, relative to a starter
   var BENCH_VALUE = 0.3;
 
@@ -229,7 +264,7 @@
     for (var i = 0; i < effectivePositions.length; i++) {
       var p = effectivePositions[i];
       var count = (myRosterCounts && myRosterCounts[p]) || 0;
-      var limit = limits[p] || 4;
+      var limit = getSlotLimit(limits, p, 4);
 
       var mult = 1.0;
       if (count < limit) {
@@ -266,7 +301,7 @@
     var eligible = positions.slice();
     if (eligible.indexOf('C') !== -1 && eligible.indexOf('F') === -1 && limits.F) eligible.push('F');
     return eligible.every(function (p) {
-      return p !== 'G' && ((counts && counts[p]) || 0) >= (limits[p] || 4);
+      return p !== 'G' && ((counts && counts[p]) || 0) >= getSlotLimit(limits, p, 4);
     });
   }
 
@@ -1299,7 +1334,8 @@
       var bCount = counts[bp] || 0;
       var bLimit = rosterLimits[bp] || 0;
       var status;
-      if (bCount === 0) { status = "EMPTY (critical)"; hasEmpty = true; }
+      if (bCount === 0 && bLimit === 0) { status = "FILLED"; }
+      else if (bCount === 0) { status = "EMPTY (critical)"; hasEmpty = true; }
       else if (bCount < bLimit) { status = "LIGHT"; }
       else if (bCount === bLimit) { status = "FILLED"; }
       else { status = "OVER"; }
@@ -1752,7 +1788,7 @@
   function tallyPlayer(counts, positions, limits) {
     counts.total = (counts.total || 0) + 1;
     if (positions.indexOf('C') !== -1 && (positions.length === 1 || positions.indexOf('F') !== -1)) {
-      if ((counts.C || 0) < (limits.C || 3)) counts.C = (counts.C || 0) + 1;
+      if ((counts.C || 0) < getSlotLimit(limits, 'C', 3)) counts.C = (counts.C || 0) + 1;
       else counts.F = (counts.F || 0) + 1;
     } else {
       positions.forEach(function (posKey) {
@@ -1781,6 +1817,7 @@
     getNextSnakePick: getNextSnakePick,
     getPickDetails: getPickDetails,
     isMyTurn: isMyTurn,
+    buildRosterLimits: buildRosterLimits,
     getRosterCounts: getRosterCounts,
     getFlexUsed: getFlexUsed,
     getMustFillGroups: getMustFillGroups,

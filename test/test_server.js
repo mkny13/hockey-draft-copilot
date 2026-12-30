@@ -880,6 +880,40 @@ process.exitCode = 1;
     }
     console.log('✓ DRAFT_DATA_FILE overrides board config and player lookup');
 
+    // Zero-slot and LW/RW/W-slot boards preserve 0 and fold wings into F (#290)
+    for (const tc of [
+      {
+        label: 'C0/F8/D6/G2/UTIL1/BN5',
+        slots: { C: 0, F: 8, D: 6, G: 2, UTIL: 1, BN: 5 },
+        expected: { C: 0, F: 8, D: 6, G: 2, UTIL: 1, FLEX: 6 },
+        total: 22
+      },
+      {
+        label: 'C2/LW2/RW2/F0/D4/G2/BN4',
+        slots: { C: 2, LW: 2, RW: 2, F: 0, D: 4, G: 2, BN: 4 },
+        expected: { C: 2, F: 4, D: 4, G: 2, UTIL: 0, FLEX: 4 },
+        total: 16
+      }
+    ]) {
+      const tmpSlotsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-slots-'));
+      const slotsBoardFile = path.join(tmpSlotsDir, 'board.json');
+      fs.writeFileSync(slotsBoardFile, JSON.stringify({
+        config: { league: { teams: 8, slots: tc.slots } },
+        players: [{ n: 'Slot Test Player', t: 'TOR', p: ['F'], adp: 1, fp: 300, vorp: 100 }]
+      }));
+      const srvSlots = await startServer(path.join(tmpSlotsDir, 'state.json'), { DRAFT_DATA_FILE: slotsBoardFile });
+      try {
+        const st = await json(fetch(`${srvSlots.base}/api/state`));
+        assert.deepStrictEqual(st.rosterLimits, tc.expected, `${tc.label}: rosterLimits matches expected`);
+        const sum = st.rosterLimits.C + st.rosterLimits.F + st.rosterLimits.D + st.rosterLimits.G + st.rosterLimits.FLEX;
+        assert.strictEqual(sum, tc.total, `${tc.label}: roster size equals ${tc.total}`);
+      } finally {
+        await terminate(srvSlots.child);
+        fs.rmSync(tmpSlotsDir, { recursive: true, force: true });
+      }
+    }
+    console.log('✓ Server preserves 0 slots and folds LW/RW/W into F (#290)');
+
     // Evaluation snapshot for the HUD
     let ev = await json(fetch(`${base}/api/evaluation`));
     assert.strictEqual(typeof ev.headline, 'string');
