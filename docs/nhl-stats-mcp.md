@@ -184,9 +184,14 @@ Hand-trimmed fixtures can hide upstream renames, so each one is recorded and che
 - `mcp/lib/shapes.js` (`shapeOf`, `compareShapes`) reduces a response to its CSV header list or, for
   JSON, its key paths with arrays collapsed to `[]` and leaf types. Only `missing` fields and
   `typeChanged` count as drift; `added` fields are informational. `null` never counts as a type.
+  A CSV column or JSON field that has values in the fixture but is empty (CSV) or `null` (JSON) in
+  every live row is reported as `typeChanged`; being empty in only some rows is not drift.
 - `node scripts/check_upstream_shapes.js` fetches every `sourceUrl` (20 s timeout, one retry, same
   UA as `mcp/lib/fetch.js`, no cache) and prints a table. Exit 1 if any reachable source drifts;
   0 if sources are merely unreachable (each logged as a `::warning::`); 1 if all are unreachable.
+  An HTTP 4xx other than 403 and 429 counts as drift (the server answered and rejected the
+  request). Network errors, timeouts, 403, 429 and 5xx are `unreachable`, since runner IPs may be
+  blocked or throttled.
   `npm test` never touches the network: the exit-code logic is tested with an injected fetch.
 - `.github/workflows/upstream-shapes.yml` runs it Mondays 12:00 UTC and on `workflow_dispatch`
   (`contents: read`, no secrets; all sources are public). A failed run emails the repo owner.
