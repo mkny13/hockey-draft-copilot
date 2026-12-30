@@ -1128,6 +1128,22 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ Room calibration & conditional survival (ported 0418fdf) passes');
 }
 
+// Conditional survival continuity for very overdue players (#301)
+{
+  let prev = GT.pSurvive(108, 100, 8, 0, 100);
+  for (let adp = 99; adp >= 1; adp--) {
+    const cur = GT.pSurvive(108, adp, 8, 0, 100);
+    assert(cur <= prev + 1e-12, `pSurvive(108, ${adp}, 8, 0, 100) = ${cur} must not rise above ${prev}`);
+    assert(Math.abs(cur - prev) <= 0.05, `pSurvive(108, ${adp}, 8, 0, 100) step ${Math.abs(cur - prev)} must be <= 0.05`);
+    prev = cur;
+  }
+  const at90 = GT.pSurvive(108, 90, 8, 0, 100);
+  assert(Math.abs(at90 - 0.218) < 0.002, `pSurvive(108, 90, 8, 0, 100) should be ~0.218 (got ${at90})`);
+  // Unconditioned calls remain unchanged
+  assert.strictEqual(GT.pSurvive(108, 62, 8, 0), 1 - GT.normalCDF(108, 62, 8));
+  console.log('✓ Conditional survival is continuous and monotonic for overdue players (#301)');
+}
+
 // Default slot is 8 when omitted
 {
   const defaultPhase = GT.evaluateBoard(rawData.players.slice(0, 30), { currentPick: 8, teams: 8, drafted: {}, mine: {}, rosterCounts: { C: 0, F: 0, D: 0, G: 0, total: 0 }, rosterLimits: { C: 2, F: 6, D: 6, G: 2, FLEX: 6 } });
