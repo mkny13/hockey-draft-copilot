@@ -635,11 +635,15 @@
       });
   }
 
-  function removePick(pickNumber) {
+  function removePick(pickNumber, name) {
+    var payload = { pickNumber: pickNumber };
+    if (name !== undefined && name !== null) {
+      payload.name = name;
+    }
     sendRequest("/api/undo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pickNumber: pickNumber })
+      body: JSON.stringify(payload)
     }, "Could not remove pick");
   }
 
@@ -1082,7 +1086,7 @@
       `;
     div.querySelector(".hist-remove-btn").onclick = function (e) {
       e.stopPropagation();
-      removePick(item.pickNumber);
+      removePick(item.pickNumber, item.name);
     };
     return div;
   }

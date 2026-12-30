@@ -633,9 +633,21 @@ app.post('/api/undo', (req, res) => {
     if (requested === null) {
       return res.status(400).json({ error: 'pickNumber must be an integer between 1 and 2000' });
     }
-    idx = hist.findIndex((e) => e.pickNumber === requested);
-    if (idx === -1) {
-      return res.status(404).json({ error: `Pick #${requested} is not in the draft history` });
+    const nameSupplied = req.body.name !== undefined && req.body.name !== null;
+    if (nameSupplied) {
+      const validName = validatePickName(req.body.name);
+      if (!validName) {
+        return res.status(400).json({ error: 'Player name is required (1-80 characters, no control characters)' });
+      }
+      idx = hist.findIndex((e) => e.pickNumber === requested && e.name === validName);
+      if (idx === -1) {
+        return res.status(404).json({ error: `Pick #${requested} (${validName}) is not in the draft history` });
+      }
+    } else {
+      idx = hist.findIndex((e) => e.pickNumber === requested);
+      if (idx === -1) {
+        return res.status(404).json({ error: `Pick #${requested} is not in the draft history` });
+      }
     }
   } else {
     idx = highestIdx;
