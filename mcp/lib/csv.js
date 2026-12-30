@@ -25,6 +25,9 @@ function parseRows(text) {
       field += c;
     }
   }
+  if (inQuotes) {
+    throw new Error('CSV has an unterminated quoted field');
+  }
   if (field !== '' || row.length) { row.push(field); rows.push(row); }
   return rows;
 }
@@ -45,4 +48,4 @@ function parseCsv(text) {
   });
 }
 
-module.exports = { parseCsv, parseCsvHeader };
+module.exports = { parseCsv, parseCsvHeader, parseRows };
