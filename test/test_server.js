@@ -1366,6 +1366,75 @@ process.exitCode = 1;
       console.log('✓ Fresh server default slot is 8');
     }
 
+    // 4b. Fresh server defaults teams from config.league.teams (2-32, else 8) and clamps default slot
+    {
+      const tmpBoards = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-teams-'));
+      try {
+        const baseBoard = JSON.parse(fs.readFileSync(path.join(ROOT, 'draft_data.json'), 'utf8'));
+        const writeBoard = (name, teamsVal) => {
+          const copy = JSON.parse(JSON.stringify(baseBoard));
+          copy.config = copy.config || {};
+          copy.config.league = copy.config.league || {};
+          copy.config.league.teams = teamsVal;
+          const p = path.join(tmpBoards, name);
+          fs.writeFileSync(p, JSON.stringify(copy));
+          return p;
+        };
+
+        // 12-team board -> teams: 12, slot: 8, round 2 pick 3 -> #15
+        const board12 = writeBoard('board-12.json', 12);
+        const srv12 = await startServer(path.join(tmpBoards, 'state-12.json'), { DRAFT_DATA_FILE: board12 });
+        try {
+          const st12 = await json(fetch(`${srv12.base}/api/state`));
+          assert.strictEqual(st12.teams, 12, '12-team board must default teams to 12');
+          assert.strictEqual(st12.slot, 8, '12-team board must keep default slot 8');
+          const pickRes = await post(srv12.base, '/api/pick', { name: 'Connor McDavid', round: 2, pickInRound: 3 });
+          assert.strictEqual(pickRes.status, 200);
+          const pickBody = await pickRes.json();
+          assert.strictEqual(pickBody.pick.pickNumber, 15, 'R2 P3 in a 12-team league must be pick #15');
+        } finally {
+          await terminate(srv12.child);
+        }
+
+        // 6-team board -> teams: 6, slot <= 6 (clamped to 6)
+        const board6 = writeBoard('board-6.json', 6);
+        const srv6 = await startServer(path.join(tmpBoards, 'state-6.json'), { DRAFT_DATA_FILE: board6 });
+        try {
+          const st6 = await json(fetch(`${srv6.base}/api/state`));
+          assert.strictEqual(st6.teams, 6, '6-team board must default teams to 6');
+          assert(st6.slot >= 1 && st6.slot <= 6, `6-team board must clamp default slot <= 6 (got ${st6.slot})`);
+        } finally {
+          await terminate(srv6.child);
+        }
+
+        // Out-of-range board -> fallback to teams: 8, slot: 8
+        const boardOob = writeBoard('board-oob.json', 99);
+        const srvOob = await startServer(path.join(tmpBoards, 'state-oob.json'), { DRAFT_DATA_FILE: boardOob });
+        try {
+          const stOob = await json(fetch(`${srvOob.base}/api/state`));
+          assert.strictEqual(stOob.teams, 8, 'Out-of-range config.league.teams must fall back to 8');
+          assert.strictEqual(stOob.slot, 8, 'Fallback teams 8 keeps default slot 8');
+        } finally {
+          await terminate(srvOob.child);
+        }
+
+        // Saved state overrides board default
+        const savedStateFile = path.join(tmpBoards, 'state-saved.json');
+        fs.writeFileSync(savedStateFile, JSON.stringify({ teams: 10, slot: 4, currentPick: 1, drafted: {}, mine: {}, pickHistory: [] }));
+        const srvSaved = await startServer(savedStateFile, { DRAFT_DATA_FILE: board12 });
+        try {
+          const stSaved = await json(fetch(`${srvSaved.base}/api/state`));
+          assert.strictEqual(stSaved.teams, 10, 'Saved state teams must override board default');
+          assert.strictEqual(stSaved.slot, 4, 'Saved state slot must override board default');
+        } finally {
+          await terminate(srvSaved.child);
+        }
+      } finally {
+        fs.rmSync(tmpBoards, { recursive: true, force: true });
+      }
+      console.log('✓ Fresh server defaults teams from config.league.teams and clamps default slot');
+    }
+
     // 5. start.sh launcher smoke test (with PATH-stubbed open, free PORT, temp DRAFT_STATE_FILE)
     {
       const tmpStart = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-startsh-'));
