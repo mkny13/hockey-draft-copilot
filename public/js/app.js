@@ -26,7 +26,7 @@
     slot: 8,
     teams: 8,
     stdDev: 7.0,
-    rosterLimits: { C: 4, LW: 4, RW: 4, D: 4, G: 2 },
+    rosterLimits: { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 },
     drafted: {},
     mine: {},
     pickHistory: [],
@@ -144,11 +144,7 @@
         // Every broadcast type (PICK_MADE, PICK_UNDONE, PICK_REPAIRED, RESET,
         // SETTINGS_UPDATED, INIT_STATE) carries the full state; apply it uniformly.
         if (msg.state) {
-          applyServerState(msg.state, msg.type === "INIT_STATE");
-        }
-        // Fall back to the evaluation snapshot's integrity field if state omitted it
-        if ((!msg.state || !msg.state.pickHistoryIntegrity) && msg.evaluation && msg.evaluation.pickHistoryIntegrity) {
-          state.pickHistoryIntegrity = msg.evaluation.pickHistoryIntegrity;
+          applyServerState(msg.state);
         }
         if (msg.state || msg.evaluation) {
           recomputeAndRender();
@@ -384,7 +380,7 @@
     return isNaN(n) ? null : n;
   }
 
-  function isStaleState(s, isInit) {
+  function isStaleState(s) {
     if (!lastApplied || s.revision === undefined || s.bootId === undefined) return false;
     if (s.bootId === lastApplied.bootId) return s.revision < lastApplied.revision;
     if (retiredBoots[s.bootId]) return true;
@@ -392,9 +388,43 @@
     return a !== null && b !== null && a < b;
   }
 
-  function applyServerState(s, isInit) {
+  function syncHeaderSelectOptions(teams) {
+    if (selectSlot.options.length !== teams) {
+      var frag = document.createDocumentFragment();
+      for (var i = 1; i <= teams; i++) {
+        var opt = document.createElement("option");
+        opt.value = String(i);
+        opt.textContent = String(i);
+        frag.appendChild(opt);
+      }
+      selectSlot.textContent = "";
+      selectSlot.appendChild(frag);
+    }
+
+    var teamVal = String(teams);
+    var hasTeamOpt = false;
+    var insertBeforeOpt = null;
+    for (var j = 0; j < selectTeams.options.length; j++) {
+      var existing = selectTeams.options[j];
+      if (existing.value === teamVal) {
+        hasTeamOpt = true;
+        break;
+      }
+      if (!insertBeforeOpt && parseInt(existing.value, 10) > teams) {
+        insertBeforeOpt = existing;
+      }
+    }
+    if (!hasTeamOpt) {
+      var teamOpt = document.createElement("option");
+      teamOpt.value = teamVal;
+      teamOpt.textContent = teamVal;
+      selectTeams.insertBefore(teamOpt, insertBeforeOpt);
+    }
+  }
+
+  function applyServerState(s) {
     if (!s) return;
-    if (isStaleState(s, isInit)) return;
+    if (isStaleState(s)) return;
     if (s.revision !== undefined && s.bootId !== undefined) {
       if (lastApplied && lastApplied.bootId !== s.bootId) retiredBoots[lastApplied.bootId] = true;
       lastApplied = { bootId: s.bootId, revision: s.revision };
@@ -410,6 +440,7 @@
     if (s.rosterLimits) state.rosterLimits = s.rosterLimits;
     if (s.pickHistoryIntegrity) state.pickHistoryIntegrity = s.pickHistoryIntegrity;
 
+    syncHeaderSelectOptions(state.teams);
     selectSlot.value = state.slot;
     selectTeams.value = state.teams;
     dispCurrentPick.textContent = state.currentPick;
@@ -639,11 +670,15 @@
       });
   }
 
-  function removePick(pickNumber) {
+  function removePick(pickNumber, name) {
+    var payload = { pickNumber: pickNumber };
+    if (name !== undefined && name !== null) {
+      payload.name = name;
+    }
     sendRequest("/api/undo", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pickNumber: pickNumber })
+      body: JSON.stringify(payload)
     }, "Could not remove pick");
   }
 
@@ -765,9 +800,51 @@
   }
 
   function renderComparatorOptions() {
-    var available = state.evalResult.availableRows.slice(0, 40);
+    var allAvailable = state.evalResult.availableRows;
+    var available = allAvailable.slice(0, 40);
     var curValA = cmpSelectA.value;
     var curValB = cmpSelectB.value;
+
+    var topMatchup = state.evalResult.topMatchup;
+    var isDraftedA = curValA && (state.drafted[curValA] || state.mine[curValA]);
+    var isDraftedB = curValB && (state.drafted[curValB] || state.mine[curValB]);
+
+    if (state.autoComparator || !curValA || !curValB || isDraftedA || isDraftedB) {
+      if (topMatchup && topMatchup.playerA && topMatchup.playerB) {
+        curValA = topMatchup.playerA.name;
+        curValB = topMatchup.playerB.name;
+      }
+    }
+
+    var seen = Object.create(null);
+    for (var i = 0; i < available.length; i++) {
+      seen[available[i].name] = true;
+    }
+
+    var extraNames = [];
+    if (topMatchup && topMatchup.playerA) extraNames.push(topMatchup.playerA.name);
+    if (topMatchup && topMatchup.playerB) extraNames.push(topMatchup.playerB.name);
+    if (curValA && !isDraftedA) extraNames.push(curValA);
+    if (curValB && !isDraftedB) extraNames.push(curValB);
+
+    var needed = Object.create(null);
+    var hasNeeded = false;
+    for (var k = 0; k < extraNames.length; k++) {
+      var nm = extraNames[k];
+      if (nm && !seen[nm]) {
+        needed[nm] = true;
+        hasNeeded = true;
+      }
+    }
+    if (hasNeeded) {
+      for (var j = 40; j < allAvailable.length; j++) {
+        var cand = allAvailable[j];
+        if (needed[cand.name] && !seen[cand.name]) {
+          available.push(cand);
+          seen[cand.name] = true;
+        }
+      }
+    }
 
     cmpSelectA.innerHTML = '<option value="">Select Sleeper (A)...</option>';
     cmpSelectB.innerHTML = '<option value="">Select Imminent (B)...</option>';
@@ -783,17 +860,6 @@
       optB.value = p.name;
       optB.textContent = p.name + " (" + p.posLabel + ", ESPN ADP " + (p.adp || "N/A") + ")";
       cmpSelectB.appendChild(optB);
-    }
-
-    var topMatchup = state.evalResult.topMatchup;
-    var isDraftedA = curValA && (state.drafted[curValA] || state.mine[curValA]);
-    var isDraftedB = curValB && (state.drafted[curValB] || state.mine[curValB]);
-
-    if (state.autoComparator || !curValA || !curValB || isDraftedA || isDraftedB) {
-      if (topMatchup && topMatchup.playerA && topMatchup.playerB) {
-        curValA = topMatchup.playerA.name;
-        curValB = topMatchup.playerB.name;
-      }
     }
 
     if (curValA) cmpSelectA.value = curValA;
@@ -994,7 +1060,7 @@
   function renderPositionCard(p, rosterCounts, limits, flexUsed, flexTotal) {
     var upper = p.toUpperCase();
     var count = rosterCounts[upper] || 0;
-    var limit = limits[upper] || 4;
+    var limit = (typeof limits[upper] === "number" && !isNaN(limits[upper])) ? limits[upper] : 4;
     var card = document.getElementById("card-pos-" + p);
     var countSpan = document.getElementById("count-" + p);
     var warnDiv = document.getElementById("warn-" + p);
@@ -1055,7 +1121,7 @@
       `;
     div.querySelector(".hist-remove-btn").onclick = function (e) {
       e.stopPropagation();
-      removePick(item.pickNumber);
+      removePick(item.pickNumber, item.name);
     };
     return div;
   }
@@ -1072,8 +1138,7 @@
 
     var totals = summarizeMyPicks(getEvalRowMap());
 
-    var leagueSlots = (state.draftData && state.draftData.config && state.draftData.config.league && state.draftData.config.league.slots) || {};
-    var totalSlots = Object.keys(leagueSlots).reduce(function (sum, k) { return sum + (leagueSlots[k] || 0); }, 0);
+    var totalSlots = (limits.C || 0) + (limits.F || 0) + (limits.D || 0) + (limits.G || 0) + (limits.FLEX || 0);
     document.getElementById("roster-total-count").textContent = totals.drafted + " / " + (totalSlots || 18);
     document.getElementById("stat-total-vorp").textContent = totals.vorp.toFixed(1);
 
@@ -1559,7 +1624,10 @@
       if (e.key === "/") {
         e.preventDefault();
         filterSearch.focus();
-      } else if (e.key === "u" || (e.metaKey && e.key === "z")) {
+      } else if (
+        (e.key === "u" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) ||
+        (e.metaKey && e.key === "z")
+      ) {
         e.preventDefault();
         undoLastPick();
       }

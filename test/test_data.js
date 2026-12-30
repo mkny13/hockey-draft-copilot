@@ -93,6 +93,53 @@ console.log('✓ Extension name lookup matches the board');
     fs.writeFileSync(boardPath, before);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+
+  // Bug #284: ingest_espn_adp must not wipe ESPN ADP on partial pages or leak ADP across <tr> rows.
+  const tmp284 = fs.mkdtempSync(path.join(os.tmpdir(), 'ingest-284-'));
+  try {
+    const ingest = path.join(__dirname, '..', 'scripts', 'ingest_espn_adp.js');
+
+    // (1) 1-row partial HTML page must refuse to write, print counts, and leave board byte-identical.
+    const tmpBoard1 = path.join(tmp284, 'board1.json');
+    fs.copyFileSync(boardPath, tmpBoard1);
+    const board1Before = fs.readFileSync(tmpBoard1);
+    const oneRowHtml = path.join(tmp284, 'one_row.html');
+    fs.writeFileSync(
+      oneRowHtml,
+      `<table><tr data-madp='1.5' data-yadp='1.2' data-eadp='2.0'><td><span class="d-none d-sm-inline">Connor McDavid</span></td></tr></table>`
+    );
+    const r1 = spawnSync(process.execPath, [ingest, oneRowHtml], {
+      encoding: 'utf8',
+      env: { ...process.env, HASHTAG_HTML: '', DRAFT_DATA_FILE: tmpBoard1 }
+    });
+    assert.strictEqual(r1.status, 1, `1-row partial page must exit 1 (got ${r1.status})`);
+    assert(/\d+.*\b1\b/.test(r1.stderr), `stderr must print before/after counts: ${r1.stderr}`);
+    assert(fs.readFileSync(tmpBoard1).equals(board1Before), '1-row partial page must leave board byte-identical');
+
+    // (2) Nameless <tr> with ADP 150.0 before Connor McDavid's row must be skipped; McDavid keeps his own ADP.
+    const mcdOrig = data.players.find((p) => p.n === 'Connor McDavid');
+    assert(mcdOrig, 'Connor McDavid must exist on sample board');
+    const tmpBoard2 = path.join(tmp284, 'board2.json');
+    fs.writeFileSync(tmpBoard2, JSON.stringify({ ...data, players: [structuredClone(mcdOrig)] }, null, 2));
+    const namelessRowHtml = path.join(tmp284, 'nameless_row.html');
+    fs.writeFileSync(
+      namelessRowHtml,
+      `<table>
+        <tr data-madp='150.0' data-yadp='150.0' data-eadp='150.0'><td>No player span</td></tr>
+        <tr data-madp='1.5' data-yadp='1.2' data-eadp='2.0'><td><span class="d-none d-sm-inline">Connor McDavid</span></td></tr>
+      </table>`
+    );
+    const r2 = spawnSync(process.execPath, [ingest, namelessRowHtml], {
+      encoding: 'utf8',
+      env: { ...process.env, HASHTAG_HTML: '', DRAFT_DATA_FILE: tmpBoard2 }
+    });
+    assert.strictEqual(r2.status, 0, `nameless-row page with valid McDavid row should exit 0: ${r2.stderr}`);
+    const updated2 = JSON.parse(fs.readFileSync(tmpBoard2, 'utf8'));
+    assert.strictEqual(updated2.players[0].adp.espn, 2.0, 'McDavid must get his own ESPN ADP, not 150.0');
+    assert.strictEqual(updated2.players[0].adp.average, 1.5, 'McDavid must get his own average ADP, not 150.0');
+  } finally {
+    fs.rmSync(tmp284, { recursive: true, force: true });
+  }
   const mock = path.join(__dirname, '..', 'scripts', 'mock_draft.js');
   for (const a of [['--slots', '8-1'], ['--slots', '5'], ['--slots', '0-3'], ['--slots', '1-9'], ['--slot', '9'], ['--sims', '0', '--slots', '1-2']]) {
     const r = spawnSync(process.execPath, [mock, ...a], { encoding: 'utf8' });

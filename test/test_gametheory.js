@@ -357,6 +357,29 @@ const rsById = GT.roundSurvivalProbabilities(hughesRow.id, [3], 200, {
 assert.strictEqual(rsById.name, 'Quinn Hughes', 'roundSurvivalProbabilities must resolve targets by row id');
 console.log('✓ roundSurvivalProbabilities per-round sleeper estimates pass');
 
+// Non-default team count via options.teams (12-team league, slot 12) and numeric draftOrder
+const rs12 = GT.roundSurvivalProbabilities('Quinn Hughes', [3], 100, {
+  players: rawData.players,
+  teams: 12,
+  slot: 12,
+  seed: 1
+});
+assert.strictEqual(rs12.teams, 12, 'roundSurvivalProbabilities must honor options.teams = 12');
+assert.strictEqual(rs12.myPicks[1], 12, '12-team slot 12 round 1 pick must be 12');
+assert.strictEqual(rs12.myPicks[2], 13, '12-team slot 12 round 2 pick must be 13');
+assert.strictEqual(rs12.myPicks[3], 36, '12-team slot 12 round 3 pick must be 36');
+
+const mcNumericTeams = GT.runMonteCarlo(rawData.players, 12, 3, 20, {
+  slot: 12,
+  seed: 1,
+  targets: ['Quinn Hughes']
+});
+assert.strictEqual(mcNumericTeams.teams, 12, 'runMonteCarlo must honor numeric draftOrder = 12');
+assert.strictEqual(mcNumericTeams.myPicks[1], 12, 'numeric draftOrder 12 slot 12 round 1 pick must be 12');
+assert.strictEqual(mcNumericTeams.myPicks[2], 13, 'numeric draftOrder 12 slot 12 round 2 pick must be 13');
+assert.strictEqual(mcNumericTeams.myPicks[3], 36, 'numeric draftOrder 12 slot 12 round 3 pick must be 36');
+console.log('✓ roundSurvivalProbabilities & numeric draftOrder honor 12-team league');
+
 // Already-drafted targets report 0% survival everywhere
 const rsDrafted = GT.roundSurvivalProbabilities('Quinn Hughes', [3, 4, 5], 200, {
   players: rawData.players,
@@ -503,7 +526,7 @@ const goldenClock = GT.evaluateBoard(goldenBoard, {
 assert.strictEqual(goldenClock.liveProtocol.headline, '🎯 GAME THEORY PICK: Draft Macklin Celebrini (C)');
 assert.strictEqual(
   goldenClock.liveProtocol.subtext,
-  'Macklin Celebrini (C): Locks in dominant overall board value (265.1 VORP). Miss him now and he will not survive to Turn #12.'
+  'Macklin Celebrini (C): Locks in dominant overall board value (265.1 VORP). Unlikely to be there by Turn #12 (12% survival).'
 );
 assert.strictEqual(goldenClock.liveProtocol.alertType, 'turn');
 assert.strictEqual(goldenClock.liveProtocol.step, 3);
@@ -825,7 +848,7 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert.strictEqual(solo.tradeoffs.Solo.netGain, 0);
   assert.strictEqual(solo.tradeoffs.Solo.vsPlayer, '');
   assert.strictEqual(solo.tradeoffs.Solo.badgeText, '🏆 TOP VALUE (VORP 5.0)');
-  assert.strictEqual(solo.tradeoffs.Solo.advice, 'Solo (C): Locks in dominant overall board value (5.0 VORP). Miss him now and he will not survive to Turn #5.');
+  assert.strictEqual(solo.tradeoffs.Solo.advice, 'Solo (C): Locks in dominant overall board value (5.0 VORP). Toss-up to survive to Turn #5 (50% survival).');
 
   // evaluatePlayerRow (via evaluateBoard): negative VORP is never raised, ADP delta and defaults
   const board = GT.evaluateBoard([
@@ -972,13 +995,17 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert(b2b.liveProtocol.headline.includes('BACK-TO-BACK') && b2b.liveProtocol.headline.includes(b2b.pair.second.name));
   assert(b2b.liveProtocol.subtext.startsWith('Nobody picks between your two turns, so plan them as one. Best pair EV '));
   assert(b2b.pair.runnerUp && b2b.pair.ev >= b2b.pair.runnerUp.ev, 'Best pair must not lose to the runner-up');
+  assert(b2b.availableRows.every((r) => r.survivalProb === 1), 'Every available row has survivalProb === 1 at slot 8 pick 8 (nobody picks before #9)');
+  assert(b2b.allRows.filter((r) => r.isDrafted).every((r) => r.survivalProb === 0), 'Drafted rows remain at survivalProb === 0 at the snake turn');
   const b2bSecond = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 9 }, b2bOpts));
   assert.strictEqual(b2bSecond.pair, null, 'The second of the two picks is an ordinary single pick');
+  assert(b2bSecond.availableRows.some((r) => r.adp !== null && r.adp <= 20 && r.survivalProb < 1), 'Slot 8 pick 9 uses normal (< 1) survival odds for top-ADP players');
   const nextPair = GT.evaluateBoard(rawData.players, Object.assign({ currentPick: 24 }, b2bOpts));
   assert(nextPair.pair, 'Slot 8 gets a pair at every round turn (#24 + #25)');
   assert.strictEqual(nextPair.pair.nextTurn, 40);
   const slot1 = GT.evaluateBoard(rawData.players, Object.assign({}, b2bOpts, { slot: 1, currentPick: 16, drafted: {} }));
   assert(slot1.pair, 'Slot 1 plans #16 + #17 as a pair');
+  assert(slot1.availableRows.every((r) => r.survivalProb === 1), 'Every available row has survivalProb === 1 at slot 1 pick 16 (nobody picks before #17)');
   console.log('✓ Back-to-back pair planning (ported 40e37b5) passes');
 
   // (a) Hand-built pool where the single-pick greedy pair differs from the joint plan.
@@ -1107,6 +1134,193 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert.strictEqual(defaultPhase.onTheClock, true, 'Default slot 8 is on the clock at pick 8');
   assert.strictEqual(defaultPhase.targetTurn, 9, 'Default slot 8 next pick after pick 8 is pick 9');
   console.log('✓ Default slot is 8 when omitted');
+}
+
+// topPlayerBadge reflects survivalProb across all three bands (< 0.35, 0.35..0.75, > 0.75) (#302)
+{
+  const makeTop = (survivalProb) => ({
+    name: 'TopStar',
+    adjVorp: 120.0,
+    survivalProb,
+    dropoff: 15.0,
+    posLabel: 'C',
+    pos: ['C'],
+    action: 'NOW OR NEVER'
+  });
+
+  const low = GT.computeTargetTradeoffs([makeTop(0.18)], 24, 7);
+  assert.strictEqual(
+    low.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Unlikely to be there by Turn #24 (18% survival).'
+  );
+
+  const midLowBound = GT.computeTargetTradeoffs([makeTop(0.35)], 24, 7);
+  assert.strictEqual(
+    midLowBound.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Toss-up to survive to Turn #24 (35% survival).'
+  );
+
+  const midHighBound = GT.computeTargetTradeoffs([makeTop(0.75)], 24, 7);
+  assert.strictEqual(
+    midHighBound.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Toss-up to survive to Turn #24 (75% survival).'
+  );
+
+  const high = GT.computeTargetTradeoffs([makeTop(0.99)], 49, 7);
+  assert.strictEqual(
+    high.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Likely still there at Turn #49 (99% survival).'
+  );
+  console.log('✓ topPlayerBadge reflects survivalProb across all three bands');
+}
+
+// Engine clean-ups from audit #262 (#305)
+{
+  const stdLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+
+  // 1. Final pick (no next turn): rank by adjVorp descending (including ADP-safe),
+  //    and back-to-back final pair drops the third expectedNext term.
+  const finalMine = {};
+  for (let i = 0; i < 21; i++) finalMine[`Picked_${i}`] = true;
+  const finalRows = [
+    { n: 'Safe High VORP', p: ['F'], posLabel: 'F', vorp: 30, fp: 267, adp: 200, dropoff: 0 },
+    { n: 'Urgent Low VORP', p: ['F'], posLabel: 'F', vorp: 10, fp: 247, adp: 1, dropoff: 25 },
+    { n: 'F Repl', p: ['F'], posLabel: 'F', vorp: 0, fp: 237, adp: 250, dropoff: 0 }
+  ];
+  const finalRes = GT.evaluateBoard(finalRows, {
+    currentPick: 176,
+    slot: 1,
+    teams: 8,
+    drafted: {},
+    mine: finalMine,
+    rosterCounts: { C: 2, F: 5, D: 6, G: 2, total: 21 },
+    rosterLimits: stdLimits
+  });
+  assert.strictEqual(finalRes.shortlist[0].name, 'Safe High VORP', 'Final pick ranks by adjVorp without excluding WAIT (ADP Safe)');
+
+  const b2bFinalMine = {};
+  for (let i = 0; i < 20; i++) b2bFinalMine[`Picked_${i}`] = true;
+  const b2bFinalRows = [
+    { n: 'Pair A', p: ['F'], posLabel: 'F', vorp: 25, fp: 262, adp: 170 },
+    { n: 'Pair B', p: ['F'], posLabel: 'F', vorp: 20, fp: 257, adp: 172 },
+    { n: 'Leftover Star', p: ['F'], posLabel: 'F', vorp: 15, fp: 252, adp: 200 },
+    { n: 'F Repl', p: ['F'], posLabel: 'F', vorp: 0, fp: 237, adp: 250 }
+  ];
+  const b2bFinalRes = GT.evaluateBoard(b2bFinalRows, {
+    currentPick: 168,
+    slot: 8,
+    teams: 8,
+    drafted: {},
+    mine: b2bFinalMine,
+    rosterCounts: { C: 2, F: 4, D: 6, G: 2, total: 20 },
+    rosterLimits: stdLimits
+  });
+  assert(b2bFinalRes.pair, 'Back-to-back final pair still plans the pair');
+  assert.strictEqual(b2bFinalRes.pair.nextTurn, null, 'Final pair has nextTurn === null');
+  assert.strictEqual(b2bFinalRes.pair.ev, 45, 'Final pair EV omits expectedNext third term (25 + 20 = 45)');
+  assert(!b2bFinalRes.liveProtocol.subtext.includes('(#null)'), 'Protocol subtext must not print (#null)');
+
+  // 2. Monte Carlo: undrafted targets without ADP are reported as drafted: false with survival 1
+  const mcNoAdpPlayers = [
+    { id: 1, name: 'Ranked Player', pos: ['C'], vorp: 50, adp: { espn: 5 } },
+    { id: 2, name: 'Unranked Available', pos: ['F'], vorp: 10 },
+    { id: 3, name: 'Unranked Drafted', pos: ['D'], vorp: 5 }
+  ];
+  const mcNoAdp = GT.runMonteCarlo(
+    mcNoAdpPlayers,
+    {
+      teams: 8,
+      slot: 1,
+      currentPick: 10,
+      drafted: { 'Unranked Drafted': true },
+      seed: 123,
+      targets: ['Ranked Player', 'Unranked Available', 'Unranked Drafted']
+    },
+    3,
+    20
+  );
+  const availTarget = mcNoAdp.targets.find((t) => t.name === 'Unranked Available');
+  const draftedTarget = mcNoAdp.targets.find((t) => t.name === 'Unranked Drafted');
+  assert.strictEqual(availTarget.drafted, false, 'Unranked available target is not marked drafted');
+  assert.strictEqual(availTarget.adp, null);
+  assert.strictEqual(availTarget.roundSurvival[1], null, 'Passed round remains null for unranked target');
+  assert.strictEqual(availTarget.roundSurvival[2], 1, 'Remaining round survival is 1 for unranked target');
+  assert.strictEqual(availTarget.roundSurvival[3], 1, 'Remaining round survival is 1 for unranked target');
+  assert.strictEqual(draftedTarget.drafted, true, 'Drafted unranked target is still marked drafted');
+  assert.strictEqual(draftedTarget.roundSurvival[2], 0);
+
+  // 3. computeDynamicCliffs preserves a live cliff of 0 instead of falling back to static dropoff
+  const tiedCliffs = GT.computeDynamicCliffs([
+    { name: 'Tied A', pos: ['C'], rawVorp: 50, dropoff: 64 },
+    { name: 'Tied B', pos: ['C'], rawVorp: 50, dropoff: 64 }
+  ]);
+  assert.strictEqual(tiedCliffs['Tied A'], 0, 'Tied VORP yields live cliff of 0, not static dropoff');
+
+  // 4. computeGradeSummary / gradeDraft distinguishes ungradable drafts from empty drafts
+  const ungradablePlayers = [
+    { name: 'NegPick', pos: ['F'], vorp: -10, adp: { espn: 1 } }
+  ];
+  const ungradableGrade = GT.gradeDraft(
+    [{ pickNumber: 1, name: 'NegPick', pos: ['F'], isMine: true }],
+    ungradablePlayers,
+    { teams: 8, slot: 1, rosterLimits: { C: 2, F: 6, D: 6, G: 2 } }
+  );
+  assert.strictEqual(ungradableGrade.summary.picksCount, 1);
+  assert.strictEqual(ungradableGrade.summary.captureRatio, null);
+  assert.strictEqual(ungradableGrade.summary.grade, null);
+  assert.notStrictEqual(ungradableGrade.summary.gradeLabel, 'No picks recorded');
+  assert(/cannot be graded/i.test(ungradableGrade.summary.gradeLabel), 'Ungradable draft label explains it cannot be graded');
+
+  console.log('✓ Engine clean-ups from audit #262 (#305) pass');
+}
+
+// buildRosterLimits & C0/LW/RW/W zero-slot handling (#290)
+{
+  assert.strictEqual(typeof GT.buildRosterLimits, 'function', 'GT.buildRosterLimits is exported');
+
+  const c0Limits = GT.buildRosterLimits({ C: 0, F: 8, D: 6, G: 2, UTIL: 1, BN: 5 });
+  assert.deepStrictEqual(c0Limits, { C: 0, F: 8, D: 6, G: 2, UTIL: 1, FLEX: 6 }, 'C0 board keeps C: 0');
+  assert.strictEqual(c0Limits.C + c0Limits.F + c0Limits.D + c0Limits.G + c0Limits.FLEX, 22, 'C0 board sums to 22');
+
+  const wingLimits = GT.buildRosterLimits({ C: 2, LW: 2, RW: 2, F: 0, D: 4, G: 2, BN: 4 });
+  assert.deepStrictEqual(wingLimits, { C: 2, F: 4, D: 4, G: 2, UTIL: 0, FLEX: 4 }, 'LW/RW/W fold into F when F is 0');
+  assert.strictEqual(wingLimits.C + wingLimits.F + wingLimits.D + wingLimits.G + wingLimits.FLEX, 16, 'LW/RW/F0 board sums to 16');
+
+  const sampleLimits = GT.buildRosterLimits(rawData.config.league.slots);
+  assert.deepStrictEqual(sampleLimits, { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 }, 'Sample board limits unchanged');
+
+  assert.deepStrictEqual(GT.buildRosterLimits({}), { C: 3, F: 5, D: 4, G: 2, UTIL: 0, FLEX: 0 }, 'Empty slots use defaults');
+
+  // C0 league: must-fill never includes C, pure C spills to F, diminishing multiplier respects 0 limit
+  const mustFill = GT.getMustFillGroups({ C: 0, F: 7, D: 6, G: 2, total: 21 }, c0Limits);
+  assert.deepStrictEqual(mustFill, ['F'], 'C0 league must-fill only includes F, never C');
+
+  const c0Counts = GT.getRosterCounts([
+    { isMine: true, pos: ['C'] },
+    { isMine: true, pos: ['C', 'F'] }
+  ], c0Limits);
+  assert.deepStrictEqual(c0Counts, { C: 0, F: 2, D: 0, G: 0, total: 2 }, 'C0 league spills pure C and C/F picks to F');
+
+  const c0DimBench = GT.getDiminishingMultiplier(['C'], { C: 0, F: 9, D: 6, G: 2, total: 17 }, c0Limits);
+  assert.strictEqual(c0DimBench, 0.3, 'C0 league treats C as capped (BENCH_VALUE) once F and UTIL are full');
+
+  const c0Grade = GT.gradeDraft(
+    [
+      { pickNumber: 1, name: 'Wing1', pos: ['F'], isMine: true },
+      { pickNumber: 2, name: 'Def1', pos: ['D'], isMine: true },
+      { pickNumber: 3, name: 'Goal1', pos: ['G'], isMine: true }
+    ],
+    [
+      { name: 'Wing1', pos: ['F'], vorp: 100, adp: { espn: 1 } },
+      { name: 'Def1', pos: ['D'], vorp: 80, adp: { espn: 2 } },
+      { name: 'Goal1', pos: ['G'], vorp: 70, adp: { espn: 3 } }
+    ],
+    { teams: 8, slot: 1, rosterLimits: { C: 0, F: 1, D: 1, G: 1, UTIL: 0, FLEX: 0 } }
+  );
+  const cSlotBalance = c0Grade.positionalBalance.slots.find((s) => s.pos === 'C');
+  assert.strictEqual(cSlotBalance.status, 'FILLED', 'C0 position with 0 drafted is FILLED, not EMPTY (critical)');
+
+  console.log('✓ buildRosterLimits and zero-slot handling (#290) pass');
 }
 
 console.log('ALL GAMETHEORY TESTS PASSED!');

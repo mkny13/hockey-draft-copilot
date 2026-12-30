@@ -667,9 +667,47 @@ process.exitCode = 1;
 
     const post = w.__posts.find((p) => p.url === '/api/undo');
     assert(post, '/api/undo was called for the targeted removal');
-    assert.deepStrictEqual(post.body, { pickNumber: 1 }, 'Targeted undo POSTs { pickNumber } for the specific entry removed, not just the latest');
+    assert.deepStrictEqual(post.body, { pickNumber: 1, name: 'Connor McDavid' }, 'Targeted undo POSTs { pickNumber, name } for the specific entry removed, not just the latest');
     w.close();
     console.log('✓ Per-entry remove control sends a targeted undo; repaired picks are badged in the history feed');
+  }
+
+  // 10b. Duplicate pickNumbers in history: clicking '×' on either row sends { pickNumber, name } for that player
+  {
+    const stateWithDuplicates = {
+      currentPick: 2, slot: 5, teams: 8, stdDev: 7.0,
+      rosterLimits: { C: 4, F: 8, D: 6, G: 2 },
+      drafted: { 'Connor McDavid': true, 'Nathan MacKinnon': true }, mine: {},
+      pickHistory: [
+        { pickNumber: 1, name: 'Connor McDavid', isMine: false },
+        { pickNumber: 1, name: 'Nathan MacKinnon', isMine: false }
+      ],
+      pickHistoryIntegrity: { checkedUpTo: 2, missing: [], repeated: [1], duplicateNames: [], ok: false }
+    };
+    const w = makeAppWindow(null, stateWithDuplicates);
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+
+    const doc = w.document;
+    const historyFeed = doc.getElementById('history-feed');
+    await waitFor(
+      () => historyFeed?.querySelectorAll('.hist-remove-btn').length === 2,
+      { message: 'duplicate pickNumber history entries rendered' }
+    );
+
+    const removeButtons = historyFeed.querySelectorAll('.hist-remove-btn');
+    // History is rendered newest-first: index 0 is Nathan MacKinnon, index 1 is Connor McDavid
+    removeButtons[0].onclick({ stopPropagation() {} });
+    await waitFor(() => w.__posts.filter((p) => p.url === '/api/undo').length === 1, { message: 'first duplicate undo posted' });
+
+    removeButtons[1].onclick({ stopPropagation() {} });
+    await waitFor(() => w.__posts.filter((p) => p.url === '/api/undo').length === 2, { message: 'second duplicate undo posted' });
+
+    const undoPosts = w.__posts.filter((p) => p.url === '/api/undo');
+    assert.deepStrictEqual(undoPosts[0].body, { pickNumber: 1, name: 'Nathan MacKinnon' }, 'Clicking × on second duplicate sends its name');
+    assert.deepStrictEqual(undoPosts[1].body, { pickNumber: 1, name: 'Connor McDavid' }, 'Clicking × on first duplicate sends its name');
+    w.close();
+    console.log('✓ Clicking × on either duplicate pickNumber row sends { pickNumber, name } for that player');
   }
 
   // 11. Bookmarklet link is populated from /js/bookmarklet.js
@@ -1195,6 +1233,266 @@ process.exitCode = 1;
       w.close();
     }
     console.log('✓ Bug scan 2026-12 UI regression tests pass');
+  }
+
+  // 14. Comparator includes topMatchup and manual selections past row 40 in availableRows
+  {
+    const players = [
+      { id: 1, rank: 1, name: 'Top Safe Star', team: 'EDM', pos: ['C'], rawPos: ['C'], posLabel: 'C', tier: 'C1', prnk: 'C1', vorp: 200, fp: 450, adp: 25.0 }
+    ];
+    for (let i = 1; i <= 44; i++) {
+      players.push({
+        id: i + 1,
+        rank: i + 1,
+        name: `Mid Safe ${i}`,
+        team: 'TOR',
+        pos: ['F'],
+        rawPos: ['F'],
+        posLabel: 'F',
+        tier: 'F1',
+        prnk: 'F1',
+        vorp: 190 - i,
+        fp: 400 - i,
+        adp: 35.0 + i
+      });
+    }
+    // Row 45 (index 45, past slice(0, 40)): lower VORP than Mid Safe 1..44, but imminent ADP
+    players.push({
+      id: 46,
+      rank: 46,
+      name: 'Late Imminent Row45',
+      team: 'COL',
+      pos: ['D'],
+      rawPos: ['D'],
+      posLabel: 'D',
+      tier: 'D1',
+      prnk: 'D1',
+      vorp: 140,
+      fp: 320,
+      adp: 8.0
+    });
+    // Row 46 (index 46): another available player past row 40 for manual selection test
+    players.push({
+      id: 47,
+      rank: 47,
+      name: 'Manual Sleeper Row46',
+      team: 'BOS',
+      pos: ['G'],
+      rawPos: ['G'],
+      posLabel: 'G',
+      tier: 'G1',
+      prnk: 'G1',
+      vorp: 20,
+      fp: 200,
+      adp: 60.0
+    });
+
+    const customState = {
+      currentPick: 1,
+      slot: 1,
+      teams: 8,
+      stdDev: 7.0,
+      rosterLimits: { C: 4, F: 8, D: 6, G: 2 },
+      drafted: {},
+      mine: {},
+      pickHistory: []
+    };
+
+    const w = makeAppWindow(players, customState);
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+
+    const doc = w.document;
+    await waitFor(
+      () => doc.getElementById('board-tbody')?.children.length === 47,
+      { message: '47-player board rendered' }
+    );
+
+    const selA = doc.getElementById('compare-player-a');
+    const selB = doc.getElementById('compare-player-b');
+    const verdict = doc.getElementById('comparator-verdict');
+
+    assert.strictEqual(selA.value, 'Top Safe Star', 'compare-player-a populated with topMatchup.playerA');
+    assert.strictEqual(selB.value, 'Late Imminent Row45', 'compare-player-b populated with topMatchup.playerB past row 40');
+    assert(!verdict.textContent.includes('Select two distinct players'), 'comparator-verdict should not fall back to empty prompt');
+    assert(verdict.textContent.includes('Option 1') && verdict.textContent.includes('Option 2'), 'comparator-verdict displays EVONA trade-off');
+
+    // Manual selection past row 40 persists across re-renders when autoComparator is off
+    const btnAuto = doc.getElementById('btn-auto-matchup');
+    btnAuto.click(); // toggle autoComparator off
+    // Ensure Manual Sleeper Row46 is selectable via option or added if needed;
+    // first verify we can set selB to Manual Sleeper Row46 if present, or add option to simulate user picking a player
+    // Wait: if Manual Sleeper Row46 is not in top 40 and not in topMatchup, how could a user select it?
+    // Actually, a player could have been in top 40 earlier (e.g. before a pick or filter) or selected via option;
+    // if we add the option and select it, then trigger a PICK_MADE for Mid Safe 1, re-render must preserve Manual Sleeper Row46!
+    const manualOpt = doc.createElement('option');
+    manualOpt.value = 'Manual Sleeper Row46';
+    manualOpt.textContent = 'Manual Sleeper Row46';
+    selB.appendChild(manualOpt);
+    selB.value = 'Manual Sleeper Row46';
+    selB.dispatchEvent(new w.Event('change'));
+
+    await waitFor(
+      () => verdict.textContent.includes('Manual Sleeper Row46'),
+      { message: 'manual selection verdict rendered' }
+    );
+
+    // Trigger re-render via WebSocket PICK_MADE for an unrelated player
+    w.__sockets[0].onmessage({
+      data: JSON.stringify({
+        type: 'PICK_MADE',
+        state: {
+          ...customState,
+          currentPick: 2,
+          drafted: { 'Mid Safe 1': true },
+          pickHistory: [{ pickNumber: 1, name: 'Mid Safe 1', isMine: false, round: 1, pickInRound: 1 }]
+        }
+      })
+    });
+
+    await waitFor(
+      () => doc.getElementById('disp-current-pick').textContent === '2',
+      { message: 'PICK_MADE applied' }
+    );
+
+    assert.strictEqual(selA.value, 'Top Safe Star', 'manual compare-player-a preserved across re-render');
+    assert.strictEqual(selB.value, 'Manual Sleeper Row46', 'manual compare-player-b past row 40 preserved across re-render');
+    assert(verdict.textContent.includes('Manual Sleeper Row46'), 'comparator-verdict still renders manual selection past row 40');
+
+    w.close();
+    console.log('✓ Comparator includes topMatchup and manual selections past row 40');
+  }
+
+  // Cmd+U (and other modified u) must not undo; plain u and Cmd+Z do (#295)
+  {
+    const w = makeAppWindow();
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+    await waitFor(() => w.document.getElementById('board-tbody')?.children.length > 0, { message: 'board rendered' });
+    let undoCount = 0;
+    const stubFetch = w.fetch;
+    w.fetch = (url, opts) => {
+      if (url === '/api/undo') undoCount++; // undo posts no body, so __posts misses it
+      return stubFetch(url, opts);
+    };
+    const undos = () => undoCount;
+    const press = (init) => {
+      const ev = new w.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      w.document.body.dispatchEvent(ev);
+      return ev;
+    };
+    for (const mod of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey']) {
+      const ev = press({ key: 'u', [mod]: true });
+      assert.strictEqual(ev.defaultPrevented, false, `${mod}+u is left to the browser`);
+      assert.strictEqual(undos(), 0, `${mod}+u does not undo`);
+    }
+    press({ key: 'u' });
+    await waitFor(() => undos() === 1, { message: 'plain u undoes' });
+    press({ key: 'z', metaKey: true });
+    await waitFor(() => undos() === 2, { message: 'Cmd+Z undoes' });
+    w.close();
+    console.log('✓ Undo shortcut ignores modified u; plain u and Cmd+Z undo');
+  }
+
+  // Dynamic #select-slot (1..teams) and #select-teams (missing non-preset counts) (#294)
+  {
+    const baseState = {
+      currentPick: 1, slot: 14, teams: 14, stdDev: 7.0,
+      rosterLimits: { C: 4, F: 8, D: 6, G: 2 },
+      drafted: {}, mine: {}, pickHistory: [],
+      revision: 1, bootId: 'boot-dyn'
+    };
+    const w = makeAppWindow(undefined, baseState);
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+    const doc = w.document;
+    await waitFor(() => doc.getElementById('board-tbody')?.children.length > 0, { message: 'board rendered for 14 teams' });
+
+    const selSlot = doc.getElementById('select-slot');
+    const selTeams = doc.getElementById('select-teams');
+    const optVals = (el) => Array.from(el.options).map((o) => o.value);
+
+    assert.strictEqual(selTeams.value, '14', 'teams select displays 14');
+    assert.strictEqual(selSlot.value, '14', 'slot select displays 14');
+    assert.deepStrictEqual(
+      optVals(selSlot),
+      Array.from({ length: 14 }, (_, i) => String(i + 1)),
+      'slot select has options 1..14 for 14 teams'
+    );
+
+    // Transition via WebSocket to non-preset 7 teams / slot 7
+    w.__sockets[0].onmessage({
+      data: JSON.stringify({
+        type: 'INIT_STATE',
+        state: { ...baseState, teams: 7, slot: 7, revision: 2 }
+      })
+    });
+    await waitFor(() => selTeams.value === '7', { message: 'teams select updated to 7' });
+    assert.strictEqual(selSlot.value, '7', 'slot select displays 7');
+    assert.deepStrictEqual(
+      optVals(selSlot),
+      Array.from({ length: 7 }, (_, i) => String(i + 1)),
+      'slot select shrinks to options 1..7 for 7 teams'
+    );
+    assert.deepStrictEqual(
+      optVals(selTeams),
+      ['6', '7', '8', '10', '12', '14', '16'],
+      'teams select inserts 7 in numeric order'
+    );
+
+    // Re-applying teams: 7 must not duplicate option 7
+    w.__sockets[0].onmessage({
+      data: JSON.stringify({
+        type: 'PICK_MADE',
+        state: { ...baseState, teams: 7, slot: 3, currentPick: 2, revision: 3 }
+      })
+    });
+    await waitFor(() => selSlot.value === '3', { message: 'slot select updated to 3' });
+    assert.deepStrictEqual(
+      optVals(selTeams),
+      ['6', '7', '8', '10', '12', '14', '16'],
+      'teams select does not duplicate option 7'
+    );
+
+    w.close();
+    console.log('✓ Header selects dynamically support teams 14 / slot 14 and teams 7 / slot 7');
+  }
+
+  // Zero-slot C0 card and derived roster-total-count (#290)
+  {
+    for (const tc of [
+      {
+        label: 'C0/F8/D6/G2/UTIL1/FLEX6',
+        rosterLimits: { C: 0, F: 8, D: 6, G: 2, UTIL: 1, FLEX: 6 },
+        cardId: 'count-c',
+        cardText: '0 / 0',
+        totalText: '0 / 22'
+      },
+      {
+        label: 'C2/F4/D4/G2/UTIL0/FLEX4',
+        rosterLimits: { C: 2, F: 4, D: 4, G: 2, UTIL: 0, FLEX: 4 },
+        cardId: 'count-f',
+        cardText: '0 / 4',
+        totalText: '0 / 16'
+      }
+    ]) {
+      const zeroState = {
+        currentPick: 1, slot: 8, teams: 8, stdDev: 7.0,
+        rosterLimits: tc.rosterLimits,
+        drafted: {}, mine: {}, pickHistory: [],
+        revision: 1, bootId: 'boot-zero'
+      };
+      const w = makeAppWindow(undefined, zeroState);
+      w.eval(gametheoryJs);
+      w.eval(appJs);
+      const doc = w.document;
+      await waitFor(() => doc.getElementById('board-tbody')?.children.length > 0, { message: `board rendered for ${tc.label}` });
+
+      assert.strictEqual(doc.getElementById(tc.cardId).textContent, tc.cardText, `${tc.label}: #${tc.cardId} shows ${tc.cardText}`);
+      assert.strictEqual(doc.getElementById('roster-total-count').textContent, tc.totalText, `${tc.label}: #roster-total-count shows ${tc.totalText}`);
+      w.close();
+    }
+    console.log('✓ App UI renders 0 / 0 for C0 and derives #roster-total-count from state.rosterLimits');
   }
 
   console.log('ALL APP TESTS PASSED!');

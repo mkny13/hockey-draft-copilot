@@ -165,7 +165,7 @@ process.exitCode = 1;
     assert(calls.every((c) => c.ttl === Infinity), 'past season ttl is Infinity');
     const { deps: d3, calls: c3 } = makeDeps();
     await tools.goalie_stats({}, d3);
-    assert(c3.every((c) => /seasonSummary\/2026|seasonId=20262027/.test(c.url)), 'default season is current (Oct => this year)');
+    assert(c3.every((c) => /seasonSummary\/2026|seasonId%3C%3D20262027/.test(c.url)), 'default season is current (Oct => this year)');
     assert(c3.every((c) => c.ttl !== Infinity));
   }
 
@@ -509,6 +509,51 @@ process.exitCode = 1;
     const mixed = async (url) => (url === mini[0].sourceUrl ? okFetch(mutateFirst)(url) : http403());
     assert.strictEqual((await check.run({ ...quiet, manifest: mini, fetchImpl: mixed })).code, 1, 'drift among reachable + others unreachable -> 1');
 
+    // HTTP status classification: a 4xx answer is drift, a block or outage is not (#281)
+    const statusFetch = (status) => async (url) => (url === mini[1].sourceUrl
+      ? { ok: false, status, text: async () => '' } : okFetch()(url));
+    for (const status of [400, 404]) {
+      const lines = [];
+      const r = await check.run({ ...quiet, log: (l) => lines.push(l), manifest: mini, fetchImpl: statusFetch(status) });
+      assert.strictEqual(r.code, 1, `HTTP ${status} -> 1`);
+      assert.strictEqual(r.results[1].status, 'drift');
+      assert(lines.some((l) => l.startsWith('DRIFT ') && l.includes(mini[1].file)));
+      assert(lines.includes(`  HTTP ${status}`), 'status printed');
+    }
+    for (const status of [403, 429, 500, 503]) {
+      const lines = [];
+      const r = await check.run({ ...quiet, log: (l) => lines.push(l), manifest: mini, fetchImpl: statusFetch(status) });
+      assert.strictEqual(r.code, 0, `HTTP ${status} -> 0`);
+      assert.strictEqual(r.results[1].status, 'unreachable');
+      assert(lines.some((l) => l.startsWith('::warning::') && l.includes(`HTTP ${status}`)));
+    }
+
+    // a column or field emptied in every live row is drift (#281)
+    const full = shapeOf('a,xGoals\n1,2\n3,4\n', 'csv');
+    d = compareShapes(full, shapeOf('a,xGoals\n1,\n3,\n', 'csv'));
+    assert.deepStrictEqual(d.typeChanged.map((x) => x.path), ['xGoals']);
+    assert(check.isDrift(d));
+    assert(check.isDrift(compareShapes(full, shapeOf('a,xGoals\n', 'csv'))), 'header only -> drift');
+    assert(!check.isDrift(compareShapes(full, shapeOf('a,xGoals\n1,\n3,4\n', 'csv'))), 'partly empty is fine');
+    assert(!check.isDrift(compareShapes(shapeOf('a,b\n1,\n', 'csv'), shapeOf('a,b\n1,\n', 'csv'))), 'empty in fixture too');
+    d = compareShapes(jA, shapeOf(JSON.stringify({ data: [{ id: 1, n: null }, { id: 2, n: null }], t: { u: true } }), 'json'));
+    assert.deepStrictEqual(d.typeChanged.map((x) => x.path), ['data[].n']);
+
+    const emptyColumn = (b) => b.trim().split(/\r?\n/).map((l, i) => (i ? l.replace(/^[^,]*/, '') : l)).join('\n');
+    const csvEntry = manifest.find((m) => m.file === 'mp_skaters.csv');
+    const jsonEntry = manifest.find((m) => m.file === 'nhl_skater_summary.json');
+    const nullField = (b) => {
+      const j = JSON.parse(b);
+      for (const row of j.data) row.goals = null;
+      return JSON.stringify(j);
+    };
+    for (const [entry, mutate] of [[csvEntry, emptyColumn], [jsonEntry, nullField]]) {
+      const r = await check.run({ ...quiet, manifest: [entry],
+        fetchImpl: async () => ({ ok: true, status: 200, text: async () => mutate(fx(entry.file)) }) });
+      assert.strictEqual(r.code, 1, `${entry.file} emptied -> 1`);
+      assert.strictEqual(r.results[0].status, 'drift');
+    }
+
     // workflow file
     const wf = fs.readFileSync(path.join(root, '.github/workflows/upstream-shapes.yml'), 'utf8');
     assert(/schedule:/.test(wf) && /workflow_dispatch/.test(wf) && /contents: read/.test(wf) && !/secrets\./.test(wf));
@@ -628,6 +673,131 @@ process.exitCode = 1;
     });
     assert(Array.isArray(gbgWarn.warnings) && gbgWarn.warnings.some((w) => /\bI_F_xGoals\b/.test(w)), 'player_game_log warns naming I_F_xGoals');
   }
+  // ---- #282: a past-season entry is permanent only if fetched after the season ended ----
+  {
+    const src = require(path.join(root, 'mcp/lib/sources'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-rollover-'));
+    const mpCsv = fx('mp_goalies.csv');
+    let clock = Date.UTC(2026, 0, 15);
+    let version = 1;
+    let down = false;
+    let n = 0;
+    const f = createFetcher({
+      cacheDir: dir,
+      now: () => clock,
+      fetchImpl: async (url) => {
+        n++;
+        if (down) return { ok: false, status: 503, text: async () => '' };
+        let body = JSON.stringify({ v: version, data: [{ v: version }], seasons: [{ id: 20252026, standingsEnd: '2026-04-16' }] });
+        if (/moneypuck/.test(url)) body = `${mpCsv.trim()}\n${mpCsv.trim().split('\n')[1]}`;
+        if (/moneypuck/.test(url) && version === 1) body = mpCsv;
+        return { ok: true, status: 200, text: async () => body };
+      },
+    });
+    const deps = { now: () => clock, fetchText: f.fetchText, fetchJson: f.fetchJson };
+    const reads = {
+      moneypuck: async () => (await src.moneypuck(deps, 2025, 'goalies')),
+      nhlStats: async () => (await src.nhlStats(deps, 'goalie/summary', 2025)),
+      gameLog: async () => (await src.gameLog(deps, 8478048, 2025)),
+      clubSchedule: async () => (await src.clubSchedule(deps, 'NYR', 2025)),
+      datedStandings: async () => (await src.standings(deps, { season: 2025, date: '2026-01-15' })),
+    };
+    for (const read of Object.values(reads)) await read();
+
+    // Season 2025 is now "past", but the entries were written mid-season: refetch.
+    clock = Date.UTC(2026, 11, 29);
+    version = 2;
+    down = true;
+    for (const [name, read] of Object.entries(reads)) {
+      const r = await read();
+      assert.strictEqual(r.stale, true, `${name}: mid-season entry is flagged stale when the refetch fails`);
+      assert.strictEqual(r.fetchedAt, Date.UTC(2026, 0, 15), `${name}: stale fallback keeps its asOf`);
+    }
+    down = false;
+    for (const [name, read] of Object.entries(reads)) {
+      const before = n;
+      const r = await read();
+      assert.strictEqual(n, before + 1, `${name}: mid-season entry is refetched`);
+      assert.strictEqual(r.fetchedAt, clock, `${name}: fresh asOf`);
+      assert.strictEqual(r.stale, false);
+      if (r.data) assert.strictEqual(r.data.v, 2, `${name}: updated data`);
+      else if (name === 'moneypuck') assert.strictEqual(r.rows.length, parseCsv(mpCsv).length + 1, `${name}: updated data`);
+      else assert.strictEqual(r.rows[0].v, 2, `${name}: updated data`);
+    }
+
+    // Entries fetched after the season ended are permanent.
+    clock = Date.UTC(2028, 0, 1);
+    for (const [name, read] of Object.entries(reads)) {
+      const before = n;
+      const r = await read();
+      assert.strictEqual(n, before, `${name}: post-season entry is served without fetching`);
+      assert.strictEqual(r.stale, false);
+    }
+
+    // Undated past standings resolve to the last standings day under the same rule.
+    fs.rmSync(dir, { recursive: true, force: true });
+    clock = Date.UTC(2026, 5, 30);
+    await f.fetchJson('https://api-web.nhle.com/v1/standings/2026-04-16', { ttl: 1 });
+    clock = Date.UTC(2026, 11, 29);
+    version = 3;
+    assert.strictEqual((await src.standings(deps, { season: 2025 })).data.v, 3, 'pre-July-1 final standings are refetched');
+    const before = n;
+    clock += 1000;
+    await src.standings(deps, { season: 2025 });
+    assert.strictEqual(n, before, 'post-season final standings are not refetched');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- #280: nhlStatsUrl format and nhlStats pagination ----
+  {
+    const src = require(path.join(root, 'mcp/lib/sources'));
+    const skaterSort = encodeURIComponent(JSON.stringify([{ property: 'playerId', direction: 'ASC' }]));
+    const teamSort = encodeURIComponent(JSON.stringify([{ property: 'teamId', direction: 'ASC' }]));
+    const exp = encodeURIComponent('gameTypeId=2 and seasonId<=20252026 and seasonId>=20252026');
+
+    assert.strictEqual(
+      src.nhlStatsUrl('skater/summary', 2025),
+      `https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=false&isGame=false&sort=${skaterSort}&start=0&limit=100&cayenneExp=${exp}`
+    );
+    assert.strictEqual(
+      src.nhlStatsUrl('skater/summary', 2025, 100),
+      `https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=false&isGame=false&sort=${skaterSort}&start=100&limit=100&cayenneExp=${exp}`
+    );
+    assert.strictEqual(
+      src.nhlStatsUrl('team/summary', 2025),
+      `https://api.nhle.com/stats/rest/en/team/summary?isAggregate=false&isGame=false&sort=${teamSort}&start=0&limit=100&cayenneExp=${exp}`
+    );
+
+    const allRows = Array.from({ length: 250 }, (_, i) => ({ playerId: i + 1 }));
+    const seenUrls = [];
+    const pageMeta = {
+      0: { fetchedAt: 2000, stale: false },
+      100: { fetchedAt: 1000, stale: true },
+      200: { fetchedAt: 3000, stale: false },
+    };
+    const pagedDeps = {
+      now: () => 5000,
+      fetchJson: async (url) => {
+        seenUrls.push(url);
+        const start = Number(new URL(url).searchParams.get('start'));
+        const meta = pageMeta[start];
+        return {
+          data: { data: allRows.slice(start, start + 100), total: allRows.length },
+          fetchedAt: meta.fetchedAt,
+          stale: meta.stale,
+        };
+      },
+    };
+    const res = await src.nhlStats(pagedDeps, 'skater/summary', 2025);
+    assert.strictEqual(seenUrls.length, 3);
+    assert.deepStrictEqual(seenUrls.map((u) => new URL(u).searchParams.get('start')), ['0', '100', '200']);
+    assert.strictEqual(res.rows.length, 250);
+    assert.strictEqual(res.rows[0].playerId, 1);
+    assert.strictEqual(res.rows[249].playerId, 250);
+    assert.strictEqual(res.fetchedAt, 1000, 'preserves oldest fetchedAt across pages');
+    assert.strictEqual(res.stale, true, 'marks stale if any page is stale');
+  }
+
   console.log('test_mcp.js: all tests passed');
   process.exitCode = 0;
 })().catch((e) => {

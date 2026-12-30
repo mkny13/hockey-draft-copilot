@@ -58,7 +58,9 @@ player), so it is fetched only when `include_xg: true`. The league-wide `all_tea
 ### 3.2 NHL stats REST API (official counting stats, no key)
 
 Base `https://api.nhle.com/stats/rest/en/`. Query
-`?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2`. Response `{ data: [...], total }`.
+`?isAggregate=false&isGame=false&sort=[{"property":"playerId","direction":"ASC"}]&start=<start>&limit=100&cayenneExp=gameTypeId=2 and seasonId<=20252026 and seasonId>=20252026`
+(URL-encoded `sort` and `cayenneExp`, `team/summary` sorts on `teamId`, exact `cayenneExp` term order).
+Paginated with `start` in 100-row batches until `total` is reached. Response `{ data: [...], total }`.
 
 Reports used: `goalie/summary`, `skater/summary`, `skater/realtime` (hits, blocked shots),
 `skater/timeonice` (PP/SH/EV time per game, seconds), `team/summary` (no abbreviation; joined to
@@ -146,7 +148,8 @@ or not.
 - `mcp/.cache/` (override with `NHL_MCP_CACHE_DIR`). One file per URL, named by the sha1 of the
   URL; each entry is `{ fetchedAt, url, body }`.
 - TTLs: MoneyPuck season CSVs and per-game CSVs 6 h; NHL REST reports, game logs, standings and
-  schedule 1 h; any past season never expires.
+  schedule 1 h. A past season's entry never expires only if it was fetched on or after 1 July of
+  `season + 1` (the season had ended); an earlier entry is refetched.
 - On fetch failure (network, non-2xx, 20 s timeout): a cached copy, however old, is returned with
   `stale: true`. With no cache the tool returns an MCP error naming the URL and status.
 - No background refresh; fetches happen only on demand.
@@ -184,9 +187,14 @@ Hand-trimmed fixtures can hide upstream renames, so each one is recorded and che
 - `mcp/lib/shapes.js` (`shapeOf`, `compareShapes`) reduces a response to its CSV header list or, for
   JSON, its key paths with arrays collapsed to `[]` and leaf types. Only `missing` fields and
   `typeChanged` count as drift; `added` fields are informational. `null` never counts as a type.
+  A CSV column or JSON field that has values in the fixture but is empty (CSV) or `null` (JSON) in
+  every live row is reported as `typeChanged`; being empty in only some rows is not drift.
 - `node scripts/check_upstream_shapes.js` fetches every `sourceUrl` (20 s timeout, one retry, same
   UA as `mcp/lib/fetch.js`, no cache) and prints a table. Exit 1 if any reachable source drifts;
   0 if sources are merely unreachable (each logged as a `::warning::`); 1 if all are unreachable.
+  An HTTP 4xx other than 403 and 429 counts as drift (the server answered and rejected the
+  request). Network errors, timeouts, 403, 429 and 5xx are `unreachable`, since runner IPs may be
+  blocked or throttled.
   `npm test` never touches the network: the exit-code logic is tested with an injected fetch.
 - `.github/workflows/upstream-shapes.yml` runs it Mondays 12:00 UTC and on `workflow_dispatch`
   (`contents: read`, no secrets; all sources are public). A failed run emails the repo owner.

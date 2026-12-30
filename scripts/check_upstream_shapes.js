@@ -3,6 +3,7 @@
 // test/fixtures/mcp/ (listed in manifest.json). Network access happens only here.
 //   node scripts/check_upstream_shapes.js              check every manifest entry
 //   node scripts/check_upstream_shapes.js --record F   re-capture fixture F from its sourceUrl
+// A 4xx other than 403/429 counts as drift: the server answered and rejected the request.
 // Exit: 1 if any reachable source drifted, or every source was unreachable; else 0.
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +15,8 @@ const TRIM_N = 5;
 
 const kindOf = (file) => (file.endsWith('.csv') ? 'csv' : 'json');
 const isDrift = (d) => d.missing.length > 0 || d.typeChanged.length > 0;
+// 403 and 429 may just be a blocked or throttled runner IP (#175), so they only warn.
+const isRejected = (status) => status >= 400 && status < 500 && status !== 403 && status !== 429;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // One attempt plus a single retry; no cache. Returns the body text or throws.
@@ -25,7 +28,7 @@ async function fetchBody(url, fetchImpl, retryDelayMs) {
     const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
     try {
       const res = await fetchImpl(url, { headers: { 'User-Agent': UA, Accept: '*/*' }, redirect: 'follow', signal: ctl.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       return await res.text();
     } catch (e) {
       lastErr = e;
@@ -36,7 +39,9 @@ async function fetchBody(url, fetchImpl, retryDelayMs) {
 
 async function checkEntry(e, o) {
   let body;
-  try { body = await fetchBody(e.sourceUrl, o.fetchImpl, o.retryDelayMs); } catch (err) { return { status: 'unreachable', detail: err.message }; }
+  try { body = await fetchBody(e.sourceUrl, o.fetchImpl, o.retryDelayMs); } catch (err) {
+    return { status: isRejected(err.status) ? 'drift' : 'unreachable', detail: err.message };
+  }
   const kind = kindOf(e.file);
   let live;
   try {
@@ -66,8 +71,9 @@ async function run(opts = {}) {
     if (r.status === 'unreachable') o.log(`::warning::${r.file} unreachable (${r.detail}): ${r.url}`);
     if (r.status === 'drift') {
       o.log(`DRIFT ${r.file} (${r.url})`);
-      for (const m of r.diff.missing) o.log(`  missing: ${m}`);
-      for (const t of r.diff.typeChanged) o.log(`  type changed: ${t.path} ${t.fixture} -> ${t.live}`);
+      if (!r.diff) o.log(`  ${r.detail}`);
+      for (const m of r.diff?.missing || []) o.log(`  missing: ${m}`);
+      for (const t of r.diff?.typeChanged || []) o.log(`  type changed: ${t.path} ${t.fixture} -> ${t.live}`);
     }
     if (r.diff && r.diff.added.length) o.log(`  (info) ${r.file}: ${r.diff.added.length} new paths, e.g. ${r.diff.added.slice(0, 3).join(', ')}`);
   }

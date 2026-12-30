@@ -31,31 +31,31 @@
   },
   {
     "file": "nhl_skater_summary.json",
-    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/summary?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=false&isGame=false&sort=%5B%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&limit=100&cayenneExp=gameTypeId%3D2%20and%20seasonId%3C%3D20252026%20and%20seasonId%3E%3D20252026",
     "recordedAt": "unknown-hand-trimmed",
     "trim": "hand-trimmed, data:5 items"
   },
   {
     "file": "nhl_skater_realtime.json",
-    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/realtime?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/realtime?isAggregate=false&isGame=false&sort=%5B%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&limit=100&cayenneExp=gameTypeId%3D2%20and%20seasonId%3C%3D20252026%20and%20seasonId%3E%3D20252026",
     "recordedAt": "unknown-hand-trimmed",
     "trim": "hand-trimmed, data:5 items"
   },
   {
     "file": "nhl_skater_timeonice.json",
-    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/timeonice?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/skater/timeonice?isAggregate=false&isGame=false&sort=%5B%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&limit=100&cayenneExp=gameTypeId%3D2%20and%20seasonId%3C%3D20252026%20and%20seasonId%3E%3D20252026",
     "recordedAt": "unknown-hand-trimmed",
     "trim": "hand-trimmed, data:5 items"
   },
   {
     "file": "nhl_goalie_summary.json",
-    "sourceUrl": "https://api.nhle.com/stats/rest/en/goalie/summary?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/goalie/summary?isAggregate=false&isGame=false&sort=%5B%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&limit=100&cayenneExp=gameTypeId%3D2%20and%20seasonId%3C%3D20252026%20and%20seasonId%3E%3D20252026",
     "recordedAt": "unknown-hand-trimmed",
     "trim": "hand-trimmed, data:3 items"
   },
   {
     "file": "nhl_team_summary.json",
-    "sourceUrl": "https://api.nhle.com/stats/rest/en/team/summary?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2",
+    "sourceUrl": "https://api.nhle.com/stats/rest/en/team/summary?isAggregate=false&isGame=false&sort=%5B%7B%22property%22%3A%22teamId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&limit=100&cayenneExp=gameTypeId%3D2%20and%20seasonId%3C%3D20252026%20and%20seasonId%3E%3D20252026",
     "recordedAt": "unknown-hand-trimmed",
     "trim": "hand-trimmed, data:4 items"
   },

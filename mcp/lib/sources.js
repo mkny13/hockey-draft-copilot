@@ -36,7 +36,10 @@ function resolveSeason(season, deps) {
 }
 
 const seasonId = (season) => `${season}${season + 1}`;
-const ttlFor = (season, base, deps) => (season < currentSeason(deps.now) ? Infinity : base);
+// A past season's numbers are final only if fetched after it ended (1 July).
+const seasonEnd = (season) => Date.UTC(season + 1, 6, 1);
+const finalFor = (season) => ({ ttl: Infinity, minFetchedAt: seasonEnd(season) });
+const ttlFor = (season, base, deps) => (season < currentSeason(deps.now) ? finalFor(season) : { ttl: base });
 
 function validateMpCsv(url, body) {
   const cols = new Set(parseCsvHeader(body));
@@ -47,8 +50,8 @@ function validateMpCsv(url, body) {
   }
 }
 
-async function csvRows(deps, url, ttl) {
-  const r = await deps.fetchText(url, { ttl, validate: (body) => validateMpCsv(url, body) });
+async function csvRows(deps, url, cache) {
+  const r = await deps.fetchText(url, { ...cache, validate: (body) => validateMpCsv(url, body) });
   validateMpCsv(url, r.body);
   return { rows: parseCsv(r.body), fetchedAt: r.fetchedAt, stale: r.stale };
 }
@@ -56,7 +59,13 @@ async function csvRows(deps, url, ttl) {
 // URL builders (shared with scripts/check_upstream_shapes.js and the fixture manifest).
 const mpSeasonUrl = (season, file) => `${MP_BASE}/seasonSummary/${season}/regular/${file}.csv`;
 const mpGameByGameUrl = (playerId, kind) => `${MP_BASE}/careers/gameByGame/regular/${kind}/${playerId}.csv`;
-const nhlStatsUrl = (report, season) => `${NHL_STATS}/${report}?limit=-1&cayenneExp=seasonId=${seasonId(season)}%20and%20gameTypeId=2`;
+const nhlStatsUrl = (report, season, start = 0) => {
+  const sid = seasonId(season);
+  const sortProp = report === 'team/summary' ? 'teamId' : 'playerId';
+  const sort = encodeURIComponent(JSON.stringify([{ property: sortProp, direction: 'ASC' }]));
+  const exp = encodeURIComponent(`gameTypeId=2 and seasonId<=${sid} and seasonId>=${sid}`);
+  return `${NHL_STATS}/${report}?isAggregate=false&isGame=false&sort=${sort}&start=${start}&limit=100&cayenneExp=${exp}`;
+};
 const webUrl = (pathPart) => `${NHL_WEB}/${pathPart}`;
 
 function moneypuck(deps, season, file) {
@@ -64,40 +73,54 @@ function moneypuck(deps, season, file) {
 }
 
 function moneypuckGameByGame(deps, playerId, kind) {
-  return csvRows(deps, mpGameByGameUrl(playerId, kind), MP_TTL);
+  return csvRows(deps, mpGameByGameUrl(playerId, kind), { ttl: MP_TTL });
 }
 
 async function nhlStats(deps, report, season) {
-  const url = nhlStatsUrl(report, season);
-  const r = await deps.fetchJson(url, { ttl: ttlFor(season, NHL_TTL, deps) });
-  return { rows: (r.data && r.data.data) || [], fetchedAt: r.fetchedAt, stale: r.stale };
+  const cache = ttlFor(season, NHL_TTL, deps);
+  const rows = [];
+  let start = 0;
+  let fetchedAt = null;
+  let stale = false;
+  for (;;) {
+    const r = await deps.fetchJson(nhlStatsUrl(report, season, start), cache);
+    if (r.fetchedAt != null && (fetchedAt == null || r.fetchedAt < fetchedAt)) fetchedAt = r.fetchedAt;
+    if (r.stale) stale = true;
+    const pageRows = (r.data && r.data.data) || [];
+    if (pageRows.length === 0) break;
+    rows.push(...pageRows);
+    const total = r.data && typeof r.data.total === 'number' ? r.data.total : pageRows.length;
+    start += pageRows.length;
+    if (rows.length >= total) break;
+  }
+  return { rows, fetchedAt, stale };
 }
 
-async function webJson(deps, pathPart, ttl) {
-  const r = await deps.fetchJson(webUrl(pathPart), { ttl });
+async function webJson(deps, pathPart, cache) {
+  const r = await deps.fetchJson(webUrl(pathPart), cache);
   return { data: r.data, fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
 const gameLog = (deps, playerId, season) =>
   webJson(deps, `player/${playerId}/game-log/${seasonId(season)}/2`, ttlFor(season, NHL_TTL, deps));
 
-const landing = (deps, playerId) => webJson(deps, `player/${playerId}/landing`, NHL_TTL);
+const landing = (deps, playerId) => webJson(deps, `player/${playerId}/landing`, { ttl: NHL_TTL });
 
 // Past seasons resolve to their last standings day via standings-season (a later date returns empty).
 async function standings(deps, { date, season }) {
   const cur = currentSeason(deps.now);
   const past = season != null && season < cur;
-  if (date) return webJson(deps, `standings/${date}`, past ? Infinity : NHL_TTL);
+  if (date) return webJson(deps, `standings/${date}`, past ? finalFor(season) : { ttl: NHL_TTL });
   if (past) {
-    const list = await webJson(deps, 'standings-season', NHL_TTL);
+    const list = await webJson(deps, 'standings-season', { ttl: NHL_TTL });
     const s = (list.data.seasons || []).find((x) => x.id === Number(seasonId(season)));
     if (!s) throw new Error(`no standings for season ${season}`);
-    return webJson(deps, `standings/${s.standingsEnd}`, Infinity);
+    return webJson(deps, `standings/${s.standingsEnd}`, finalFor(season));
   }
-  return webJson(deps, 'standings/now', NHL_TTL);
+  return webJson(deps, 'standings/now', { ttl: NHL_TTL });
 }
 
-const schedule = (deps, date) => webJson(deps, `schedule/${date}`, NHL_TTL);
+const schedule = (deps, date) => webJson(deps, `schedule/${date}`, { ttl: NHL_TTL });
 
 const clubSchedule = (deps, team, season) =>
   webJson(deps, `club-schedule-season/${team}/${seasonId(season)}`, ttlFor(season, NHL_TTL, deps));

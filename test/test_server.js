@@ -402,6 +402,48 @@ process.exitCode = 1;
     }
     console.log('✓ Late picks, undo of highest pick, strict pickNumber parsing');
 
+    // Targeted undo with duplicate pickNumbers disambiguates by name and keeps pickNumber-only working
+    const dupTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hockey-dup-undo-'));
+    const dupFile = path.join(dupTmp, 'state.json');
+    const dupSrv = await startServer(dupFile);
+    try {
+      await post(dupSrv.base, '/api/pick', { name: 'Connor McDavid' });
+      await post(dupSrv.base, '/api/settings', { currentPick: 1 });
+      await post(dupSrv.base, '/api/pick', { name: 'Nathan MacKinnon' });
+
+      // Remove second duplicate by { pickNumber, name }
+      let ur = await json(await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Nathan MacKinnon' }));
+      assert.strictEqual(ur.undone.name, 'Nathan MacKinnon', 'Targeted undo removes the named second duplicate');
+      assert.deepStrictEqual(ur.state.pickHistory.map((e) => e.name), ['Connor McDavid'], 'First duplicate remains in history');
+      assert.strictEqual(ur.state.drafted['Nathan MacKinnon'], undefined, 'Removed duplicate is cleared from drafted');
+      assert.strictEqual(ur.state.drafted['Connor McDavid'], true, 'Remaining duplicate stays in drafted');
+
+      // Re-add duplicate at #1 and remove the first duplicate by { pickNumber, name }
+      await post(dupSrv.base, '/api/settings', { currentPick: 1 });
+      await post(dupSrv.base, '/api/pick', { name: 'Nathan MacKinnon' });
+      ur = await json(await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Connor McDavid' }));
+      assert.strictEqual(ur.undone.name, 'Connor McDavid', 'Targeted undo removes the named first duplicate');
+      assert.deepStrictEqual(ur.state.pickHistory.map((e) => e.name), ['Nathan MacKinnon'], 'Second duplicate remains in history');
+      assert.strictEqual(ur.state.drafted['Connor McDavid'], undefined, 'Removed first duplicate is cleared from drafted');
+      assert.strictEqual(ur.state.drafted['Nathan MacKinnon'], true, 'Remaining second duplicate stays in drafted');
+
+      // Backward compatibility: { pickNumber } alone removes the first matching entry
+      await post(dupSrv.base, '/api/settings', { currentPick: 1 });
+      await post(dupSrv.base, '/api/pick', { name: 'Connor McDavid' });
+      ur = await json(await post(dupSrv.base, '/api/undo', { pickNumber: 1 }));
+      assert.strictEqual(ur.undone.name, 'Nathan MacKinnon', 'pickNumber-only undo still removes the first matching entry');
+      assert.deepStrictEqual(ur.state.pickHistory.map((e) => e.name), ['Connor McDavid']);
+
+      // Unmatched or invalid name returns 404 / 400
+      assert.strictEqual((await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Leon Draisaitl' })).status, 404, 'undo with unmatched name returns 404');
+      assert.strictEqual((await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: '' })).status, 400, 'undo with empty name returns 400');
+      assert.strictEqual((await post(dupSrv.base, '/api/undo', { pickNumber: 1, name: 'Bad\nName' })).status, 400, 'undo with control-char name returns 400');
+      console.log('✓ Targeted undo disambiguates duplicate pickNumbers by name');
+    } finally {
+      await terminate(dupSrv.child);
+      fs.rmSync(dupTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+
     // Malformed state file loads with bad fields defaulted
     const badTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hockey-bad-'));
     const badFile = path.join(badTmp, 'state.json');
@@ -464,12 +506,6 @@ process.exitCode = 1;
     resBad = await post(base, '/api/settings', { currentPick: 2001 });
     assert.strictEqual(resBad.status, 400, 'currentPick > 2000 returns 400');
 
-    // rosterLimits: out-of-range integer returns 400
-    resBad = await post(base, '/api/settings', { rosterLimits: { C: 51 } });
-    assert.strictEqual(resBad.status, 400, 'rosterLimits > 50 returns 400');
-    resBad = await post(base, '/api/settings', { rosterLimits: { C: -1 } });
-    assert.strictEqual(resBad.status, 400, 'rosterLimits < 0 returns 400');
-
     // State is completely unchanged after failed settings
     let afterBad = await json(fetch(`${base}/api/state`));
     assert.strictEqual(afterBad.teams, prevSettings.teams);
@@ -478,22 +514,24 @@ process.exitCode = 1;
     assert.strictEqual(afterBad.currentPick, prevSettings.currentPick);
     assert.deepStrictEqual(afterBad.rosterLimits, prevSettings.rosterLimits);
 
-    // Valid settings update state, and unknown rosterLimits keys / non-integer limits are ignored
+    // Valid settings update state; a posted rosterLimits is ignored (limits come from the board config)
     const okSettings = await json(post(base, '/api/settings', {
       slot: 6,
       teams: 6,
       stdDev: 8.5,
       currentPick: 25,
-      rosterLimits: { C: 4, UNKNOWN_KEY: 99, F: 'non-integer', D: 5 }
+      rosterLimits: { C: 4, D: 5 }
     }));
     assert.strictEqual(okSettings.state.teams, 6);
     assert.strictEqual(okSettings.state.slot, 6);
     assert.strictEqual(okSettings.state.stdDev, 8.5);
     assert.strictEqual(okSettings.state.currentPick, 25);
-    assert.strictEqual(okSettings.state.rosterLimits.C, 4);
-    assert.strictEqual(okSettings.state.rosterLimits.D, 5);
-    assert.strictEqual(okSettings.state.rosterLimits.UNKNOWN_KEY, undefined, 'unknown rosterLimits key ignored');
-    assert.strictEqual(okSettings.state.rosterLimits.F, prevSettings.rosterLimits.F, 'non-integer roster limit ignored');
+    assert.deepStrictEqual(okSettings.state.rosterLimits, prevSettings.rosterLimits, 'posted rosterLimits ignored');
+    for (const ignored of [[1], { C: 51 }, { C: -1 }]) {
+      const res = await post(base, '/api/settings', { rosterLimits: ignored });
+      assert.strictEqual(res.status, 200, 'ignored rosterLimits is not validated');
+      assert.deepStrictEqual((await res.json()).state.rosterLimits, prevSettings.rosterLimits);
+    }
 
     // Partial / empty / malformed bodies: only supplied fields change, response shape is stable
     const partial = await post(base, '/api/settings', { stdDev: 9 });
@@ -505,9 +543,6 @@ process.exitCode = 1;
     assert.strictEqual(partialBody.state.currentPick, 25, 'unsupplied currentPick unchanged');
     const emptyBody = await post(base, '/api/settings', {});
     assert.strictEqual(emptyBody.status, 200, 'empty body returns 200');
-    const badRl = await post(base, '/api/settings', { rosterLimits: [1] });
-    assert.strictEqual(badRl.status, 400);
-    assert.deepStrictEqual(await badRl.json(), { error: 'rosterLimits must be an object' });
     const badTeams = await post(base, '/api/settings', { teams: 'abc' });
     assert.strictEqual(badTeams.status, 400);
     assert.deepStrictEqual(await badTeams.json(), { error: 'teams must be an integer between 2 and 32' });
@@ -518,20 +553,17 @@ process.exitCode = 1;
     const { validateSettings } = srvModule;
     assert.deepStrictEqual(validateSettings({ slot: 3 }, { teams: 8 }), {
       ok: true,
-      settings: { teams: undefined, slot: 3, stdDev: undefined, currentPick: undefined, rosterLimits: undefined }
+      settings: { teams: undefined, slot: 3, stdDev: undefined, currentPick: undefined }
     });
     assert.deepStrictEqual(validateSettings({ teams: 4, slot: 5 }, { teams: 8 }), {
       ok: false, error: 'slot must be an integer between 1 and 4'
     });
     assert.strictEqual(validateSettings(undefined, { teams: 8 }).ok, true);
-    assert.deepStrictEqual(
-      validateSettings({ rosterLimits: { C: '3', BOGUS: 1, F: 'x' } }, { teams: 8 }).settings.rosterLimits,
-      { C: 3 }
-    );
+    assert.strictEqual('rosterLimits' in validateSettings({ rosterLimits: { C: 3 } }, { teams: 8 }).settings, false);
 
     // Restore standard settings for subsequent tests
-    await post(base, '/api/settings', { slot: 5, teams: 8, stdDev: 7.0, currentPick: 20, rosterLimits: prevSettings.rosterLimits });
-    console.log('✓ Settings validation and rosterLimits filtering pass');
+    await post(base, '/api/settings', { slot: 5, teams: 8, stdDev: 7.0, currentPick: 20 });
+    console.log('✓ Settings validation passes and rosterLimits is ignored');
 
     // Pick name validation: >80 chars, empty/whitespace, control chars return 400 and are not recorded
     const tooLongName = 'A'.repeat(81);
@@ -848,6 +880,40 @@ process.exitCode = 1;
     }
     console.log('✓ DRAFT_DATA_FILE overrides board config and player lookup');
 
+    // Zero-slot and LW/RW/W-slot boards preserve 0 and fold wings into F (#290)
+    for (const tc of [
+      {
+        label: 'C0/F8/D6/G2/UTIL1/BN5',
+        slots: { C: 0, F: 8, D: 6, G: 2, UTIL: 1, BN: 5 },
+        expected: { C: 0, F: 8, D: 6, G: 2, UTIL: 1, FLEX: 6 },
+        total: 22
+      },
+      {
+        label: 'C2/LW2/RW2/F0/D4/G2/BN4',
+        slots: { C: 2, LW: 2, RW: 2, F: 0, D: 4, G: 2, BN: 4 },
+        expected: { C: 2, F: 4, D: 4, G: 2, UTIL: 0, FLEX: 4 },
+        total: 16
+      }
+    ]) {
+      const tmpSlotsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-slots-'));
+      const slotsBoardFile = path.join(tmpSlotsDir, 'board.json');
+      fs.writeFileSync(slotsBoardFile, JSON.stringify({
+        config: { league: { teams: 8, slots: tc.slots } },
+        players: [{ n: 'Slot Test Player', t: 'TOR', p: ['F'], adp: 1, fp: 300, vorp: 100 }]
+      }));
+      const srvSlots = await startServer(path.join(tmpSlotsDir, 'state.json'), { DRAFT_DATA_FILE: slotsBoardFile });
+      try {
+        const st = await json(fetch(`${srvSlots.base}/api/state`));
+        assert.deepStrictEqual(st.rosterLimits, tc.expected, `${tc.label}: rosterLimits matches expected`);
+        const sum = st.rosterLimits.C + st.rosterLimits.F + st.rosterLimits.D + st.rosterLimits.G + st.rosterLimits.FLEX;
+        assert.strictEqual(sum, tc.total, `${tc.label}: roster size equals ${tc.total}`);
+      } finally {
+        await terminate(srvSlots.child);
+        fs.rmSync(tmpSlotsDir, { recursive: true, force: true });
+      }
+    }
+    console.log('✓ Server preserves 0 slots and folds LW/RW/W into F (#290)');
+
     // Evaluation snapshot for the HUD
     let ev = await json(fetch(`${base}/api/evaluation`));
     assert.strictEqual(typeof ev.headline, 'string');
@@ -957,6 +1023,7 @@ process.exitCode = 1;
     // Post-draft report with the extended limits
     const rep = await json(fetch(`${base}/api/report`));
     assert.strictEqual(rep.success, true);
+    assert.deepStrictEqual(Object.keys(rep).sort(), ['report', 'success']);
     console.log('✓ Report endpoint');
 
     // Roster complete: a full "My Team" stops recommendations before the draft ends
@@ -1103,12 +1170,26 @@ process.exitCode = 1;
     });
     console.log('✓ WebSocket host check: foreign Host handshake rejected');
 
-    // Reset changes the reset id
-    const before = (await json(fetch(`${base}/api/state`))).resetId;
-    await new Promise((r) => setTimeout(r, 5));
-    const after = (await json(post(base, '/api/reset'))).state.resetId;
-    assert.notStrictEqual(before, after);
-    console.log('✓ Reset issues a new reset id');
+    // Reset broadcasts RESET and clears the board
+    await post(base, '/api/pick', { name: 'Reset Probe', manual: true, isMine: true });
+    const wsReset = new WebSocket(`ws://localhost:${port}`);
+    const resetMsg = new Promise((resolve, reject) => {
+      wsReset.on('error', reject);
+      wsReset.on('message', (data) => {
+        const msg = JSON.parse(data);
+        if (msg.type === 'RESET') resolve(msg);
+      });
+    });
+    await new Promise((resolve) => wsReset.on('open', resolve));
+    const resetRes = await json(post(base, '/api/reset'));
+    const msg = await resetMsg;
+    wsReset.close();
+    assert.deepStrictEqual(msg.state.pickHistory, []);
+    assert.strictEqual(msg.state.currentPick, 1);
+    assert.deepStrictEqual(msg.state.drafted, {});
+    assert.deepStrictEqual(msg.state.mine, {});
+    assert.strictEqual(resetRes.state.resetId, undefined, 'resetId is gone');
+    console.log('✓ Reset broadcasts RESET and clears the board');
 
     // WebSocket client whose TCP socket is destroyed does not crash the server
     const wsCrashTest = new WebSocket(`ws://localhost:${port}`);
@@ -1364,6 +1445,75 @@ process.exitCode = 1;
         fs.rmSync(tmpFresh, { recursive: true, force: true });
       }
       console.log('✓ Fresh server default slot is 8');
+    }
+
+    // 4b. Fresh server defaults teams from config.league.teams (2-32, else 8) and clamps default slot
+    {
+      const tmpBoards = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-teams-'));
+      try {
+        const baseBoard = JSON.parse(fs.readFileSync(path.join(ROOT, 'draft_data.json'), 'utf8'));
+        const writeBoard = (name, teamsVal) => {
+          const copy = JSON.parse(JSON.stringify(baseBoard));
+          copy.config = copy.config || {};
+          copy.config.league = copy.config.league || {};
+          copy.config.league.teams = teamsVal;
+          const p = path.join(tmpBoards, name);
+          fs.writeFileSync(p, JSON.stringify(copy));
+          return p;
+        };
+
+        // 12-team board -> teams: 12, slot: 8, round 2 pick 3 -> #15
+        const board12 = writeBoard('board-12.json', 12);
+        const srv12 = await startServer(path.join(tmpBoards, 'state-12.json'), { DRAFT_DATA_FILE: board12 });
+        try {
+          const st12 = await json(fetch(`${srv12.base}/api/state`));
+          assert.strictEqual(st12.teams, 12, '12-team board must default teams to 12');
+          assert.strictEqual(st12.slot, 8, '12-team board must keep default slot 8');
+          const pickRes = await post(srv12.base, '/api/pick', { name: 'Connor McDavid', round: 2, pickInRound: 3 });
+          assert.strictEqual(pickRes.status, 200);
+          const pickBody = await pickRes.json();
+          assert.strictEqual(pickBody.pick.pickNumber, 15, 'R2 P3 in a 12-team league must be pick #15');
+        } finally {
+          await terminate(srv12.child);
+        }
+
+        // 6-team board -> teams: 6, slot <= 6 (clamped to 6)
+        const board6 = writeBoard('board-6.json', 6);
+        const srv6 = await startServer(path.join(tmpBoards, 'state-6.json'), { DRAFT_DATA_FILE: board6 });
+        try {
+          const st6 = await json(fetch(`${srv6.base}/api/state`));
+          assert.strictEqual(st6.teams, 6, '6-team board must default teams to 6');
+          assert(st6.slot >= 1 && st6.slot <= 6, `6-team board must clamp default slot <= 6 (got ${st6.slot})`);
+        } finally {
+          await terminate(srv6.child);
+        }
+
+        // Out-of-range board -> fallback to teams: 8, slot: 8
+        const boardOob = writeBoard('board-oob.json', 99);
+        const srvOob = await startServer(path.join(tmpBoards, 'state-oob.json'), { DRAFT_DATA_FILE: boardOob });
+        try {
+          const stOob = await json(fetch(`${srvOob.base}/api/state`));
+          assert.strictEqual(stOob.teams, 8, 'Out-of-range config.league.teams must fall back to 8');
+          assert.strictEqual(stOob.slot, 8, 'Fallback teams 8 keeps default slot 8');
+        } finally {
+          await terminate(srvOob.child);
+        }
+
+        // Saved state overrides board default
+        const savedStateFile = path.join(tmpBoards, 'state-saved.json');
+        fs.writeFileSync(savedStateFile, JSON.stringify({ teams: 10, slot: 4, currentPick: 1, drafted: {}, mine: {}, pickHistory: [] }));
+        const srvSaved = await startServer(savedStateFile, { DRAFT_DATA_FILE: board12 });
+        try {
+          const stSaved = await json(fetch(`${srvSaved.base}/api/state`));
+          assert.strictEqual(stSaved.teams, 10, 'Saved state teams must override board default');
+          assert.strictEqual(stSaved.slot, 4, 'Saved state slot must override board default');
+        } finally {
+          await terminate(srvSaved.child);
+        }
+      } finally {
+        fs.rmSync(tmpBoards, { recursive: true, force: true });
+      }
+      console.log('✓ Fresh server defaults teams from config.league.teams and clamps default slot');
     }
 
     // 5. start.sh launcher smoke test (with PATH-stubbed open, free PORT, temp DRAFT_STATE_FILE)

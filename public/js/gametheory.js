@@ -154,6 +154,41 @@
     return "Flat";
   }
 
+  function isNumericLimit(v) {
+    return typeof v === 'number' && !isNaN(v);
+  }
+
+  function getSlotLimit(limits, key, def) {
+    return (limits && isNumericLimit(limits[key])) ? limits[key] : def;
+  }
+
+  /**
+   * Derives normalized roster limits from league slot config, preserving
+   * explicit 0s and folding LW/RW/W slots into F.
+   */
+  function buildRosterLimits(slots) {
+    slots = slots || {};
+    var c = getSlotLimit(slots, 'C', 3);
+    var hasForward = isNumericLimit(slots.F) || isNumericLimit(slots.LW) ||
+      isNumericLimit(slots.RW) || isNumericLimit(slots.W);
+    var f = hasForward
+      ? (getSlotLimit(slots, 'F', 0) + getSlotLimit(slots, 'LW', 0) +
+         getSlotLimit(slots, 'RW', 0) + getSlotLimit(slots, 'W', 0))
+      : 5;
+    var d = getSlotLimit(slots, 'D', 4);
+    var g = getSlotLimit(slots, 'G', 2);
+    var util = getSlotLimit(slots, 'UTIL', 0);
+    var bn = getSlotLimit(slots, 'BN', 0);
+    return {
+      C: c,
+      F: f,
+      D: d,
+      G: g,
+      UTIL: util,
+      FLEX: util + bn
+    };
+  }
+
   // Value of a player who only makes the bench, relative to a starter
   var BENCH_VALUE = 0.3;
 
@@ -229,7 +264,7 @@
     for (var i = 0; i < effectivePositions.length; i++) {
       var p = effectivePositions[i];
       var count = (myRosterCounts && myRosterCounts[p]) || 0;
-      var limit = limits[p] || 4;
+      var limit = getSlotLimit(limits, p, 4);
 
       var mult = 1.0;
       if (count < limit) {
@@ -266,7 +301,7 @@
     var eligible = positions.slice();
     if (eligible.indexOf('C') !== -1 && eligible.indexOf('F') === -1 && limits.F) eligible.push('F');
     return eligible.every(function (p) {
-      return p !== 'G' && ((counts && counts[p]) || 0) >= (limits[p] || 4);
+      return p !== 'G' && ((counts && counts[p]) || 0) >= getSlotLimit(limits, p, 4);
     });
   }
 
@@ -331,6 +366,7 @@
       var plPos = pl.pos || [];
 
       var maxCliff = 0;
+      var computed = false;
       for (var n = 0; n < plPos.length; n++) {
         var list = posMap[plPos[n]] || [];
         var myIdx = -1;
@@ -342,6 +378,7 @@
         }
 
         if (myIdx !== -1) {
+          computed = true;
           var nextPl = list[myIdx + 1];
           var directDrop = nextPl ? (plVorp - nextPl.vorp) : plVorp;
           var tierDrop = directDrop;
@@ -356,7 +393,7 @@
           if (effectiveCliff > maxCliff) maxCliff = effectiveCliff;
         }
       }
-      dynamicCliffMap[pl.name] = maxCliff > 0 ? maxCliff : (pl.dropoff || 0);
+      dynamicCliffMap[pl.name] = computed ? maxCliff : (pl.dropoff || 0);
     }
     return dynamicCliffMap;
   }
@@ -389,6 +426,8 @@
 
     var onTheClock = !draftComplete && !rosterComplete && isMyTurn(currentPick, slot, teams);
     var targetTurn = getNextSnakePick(currentPick, slot, teams);
+    var noNextTurn = (totalPicks > 0 && targetTurn > totalPicks) ||
+      (rosterSize > 0 && (myPickCount + (onTheClock ? 1 : 0)) >= rosterSize);
 
     var picksUntilTurn = (onTheClock || rosterComplete) ? 0 : Math.max(0, targetTurn - currentPick);
 
@@ -400,6 +439,7 @@
       rosterComplete: rosterComplete,
       onTheClock: onTheClock,
       targetTurn: targetTurn,
+      noNextTurn: noNextTurn,
       picksUntilTurn: picksUntilTurn
     };
   }
@@ -440,17 +480,14 @@
       rawVorp: v.rawVorp,
       adjVorp: v.adjVorp,
       dropoff: v.drop,
-      cliffAlert: v.cliff,
       survivalProb: v.surv,
       action: v.action,
       isDrafted: v.isDrafted,
       isMine: v.isMine,
-      tier: r.tier || 1,
       rank: r.rank || (index + 1),
       isDiminished: v.mult < 1.0,
       urgencyScore: v.urgencyScore,
-      fp: r.fp || 0,
-      fpg: r.fpg || 0
+      fp: r.fp || 0
     };
   }
 
@@ -471,9 +508,9 @@
 
     var posArray = r.pos || r.p || [];
     var room = ctx.calibration ? (ctx.calibration.byPos[posArray[0]] || ctx.calibration.all) : null;
-    var surv = isDrafted ? 0 : (room
+    var surv = isDrafted ? 0 : (ctx.noPickBetween ? 1 : (room
       ? pSurvive(targetTurn, adpNum, room.sd, room.mean, ctx.currentPick)
-      : pSurvive(targetTurn, adpNum, stdDev));
+      : pSurvive(targetTurn, adpNum, stdDev)));
     var mult = applyMustFillCap(getDiminishingMultiplier(posArray, rosterCounts, rosterLimits), posArray, mustFill);
     var rawVorp = (typeof r.vorp === "number" && !isNaN(r.vorp))
       ? r.vorp
@@ -482,7 +519,6 @@
 
     var drop = resolveRowDropoff(r, name, isDrafted, dynamicCliffs);
 
-    var cliff = getCliffAlert(drop);
     var action = classifyAction(isDrafted, isMine, surv, drop);
     var adpDelta = computeAdpDelta(adpNum, r.rank);
 
@@ -492,7 +528,7 @@
 
     return buildPlayerRowResult(r, index, {
       name: name, posArray: posArray, adpNum: adpNum, adpDelta: adpDelta,
-      rawVorp: rawVorp, adjVorp: adjVorp, drop: drop, cliff: cliff, surv: surv,
+      rawVorp: rawVorp, adjVorp: adjVorp, drop: drop, surv: surv,
       action: action, isDrafted: isDrafted, isMine: isMine, mult: mult,
       urgencyScore: urgencyScore
     });
@@ -521,19 +557,19 @@
       return (b.urgencyScore - a.urgencyScore) || (a.name < b.name ? -1 : (a.name > b.name ? 1 : 0));
     }).slice(0, 16);
     if (candidates.length < 2) return null;
-    var pool = availableRows.slice().sort(function (a, b) {
+    var pool = nextTurn ? availableRows.slice().sort(function (a, b) {
       return b.rawVorp - a.rawVorp;
-    }).slice(0, 40);
+    }).slice(0, 40) : [];
     var calibration = ctx.calibration || null;
     var currentPick = ctx.currentPick;
-    var survNext = pool.map(function (p) {
+    var survNext = nextTurn ? pool.map(function (p) {
       var adp = p.adp !== null && p.adp !== undefined ? p.adp : 999;
       var pos = p.pos || [];
       var room = calibration ? (calibration.byPos[pos[0]] || calibration.all) : null;
       return room
         ? pSurvive(nextTurn, adp, room.sd, room.mean, currentPick)
         : pSurvive(nextTurn, adp, stdDev);
-    });
+    }) : [];
 
     function counted(players) {
       var c = {};
@@ -547,6 +583,7 @@
       return valueForRoster(pos, p.rawVorp, p.fp, counts, rosterLimits, mult, skaterRepl);
     }
     function expectedNext(a, b, counts) {
+      if (!nextTurn) return 0;
       var left = [];
       for (var i = 0; i < pool.length; i++) {
         if (pool[i] === a || pool[i] === b) continue;
@@ -581,7 +618,7 @@
     plans.sort(function (x, y) { return y.ev - x.ev; });
     var best = plans[0];
     best.runnerUp = plans[1] || null;
-    best.nextTurn = nextTurn;
+    best.nextTurn = nextTurn || null;
     best.plans = plans;
     return best;
   }
@@ -590,11 +627,18 @@
    * Ranks shortlist candidates using 2-round EV and strict total order.
    * Sort keys are computed in wrapper objects to avoid mutating player rows.
    */
-  function rankShortlist(availableRows) {
+  function rankShortlist(availableRows, noNextTurn) {
     // Players with no open slot (a third goalie, a seventh D once UTIL is used)
     // are bench-only, and a D whose UTIL value is nil adds nothing: keep both off the list while anyone useful remains.
     var usefulRows = availableRows.filter(function (p) { return !p.isDiminished && p.adjVorp > 0; });
     var candidatePool = usefulRows.length ? usefulRows : availableRows;
+
+    if (noNextTurn) {
+      return candidatePool.slice().sort(function (a, b) {
+        if (a.adjVorp !== b.adjVorp) return b.adjVorp - a.adjVorp;
+        return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
+      });
+    }
 
     var bestUrgentVorp = -Infinity;
     for (var i = 0; i < candidatePool.length; i++) {
@@ -664,7 +708,9 @@
           pair.first.name + " (" + pair.first.posLabel + ") + " + pair.second.name + " (" + pair.second.posLabel + ")";
         liveProtocol.subtext = "Nobody picks between your two turns, so plan them as one. Best pair EV " + pair.ev.toFixed(1) +
           (pair.runnerUp ? " vs " + pair.runnerUp.ev.toFixed(1) + " for " + pair.runnerUp.first.name + " + " + pair.runnerUp.second.name : "") +
-          ". " + Math.max(0, pair.nextTurn - currentPick - 2) + " picks pass before your next turn (#" + pair.nextTurn + ").";
+          (pair.nextTurn
+            ? (". " + Math.max(0, pair.nextTurn - currentPick - 2) + " picks pass before your next turn (#" + pair.nextTurn + ").")
+            : ". Final picks of your draft.");
       } else if (shortlist.length > 0 && shortlist[0].gtTradeoff && shortlist[0].gtTradeoff.netGain >= 2.0) {
         liveProtocol.alertType = "turn";
         liveProtocol.step = 3;
@@ -762,7 +808,8 @@
       draftedSet: draftedSet, mineSet: mineSet, rosterCounts: rosterCounts,
       rosterLimits: rosterLimits, mustFill: getMustFillGroups(rosterCounts, rosterLimits),
       dynamicCliffs: dynamicCliffs, targetTurn: phase.targetTurn, stdDev: stdDev,
-      skaterRepl: skaterRepl, calibration: calibration, currentPick: currentPick
+      skaterRepl: skaterRepl, calibration: calibration, currentPick: currentPick,
+      noPickBetween: phase.onTheClock && phase.targetTurn === currentPick + 1
     };
 
     var evaluatedRows = [], availableRows = [];
@@ -788,7 +835,7 @@
     }).sort(function (a, b) { return b.adjVorp - a.adjVorp; });
 
     // Shortlist
-    var ranked = rankShortlist(availableRows);
+    var ranked = rankShortlist(availableRows, phase.noNextTurn);
     var shortlist = ranked.slice(0, 8);
     if (phase.rosterComplete) {
       shortlist = []; redAlerts = []; waitSafePlayers = [];
@@ -799,9 +846,12 @@
     if (phase.onTheClock && isMyTurn(currentPick + 1, options.slot || 8, options.teams || 8) &&
         (!phase.totalPicks || currentPick + 1 <= phase.totalPicks) &&
         (!phase.rosterSize || phase.myPickCount + 2 <= phase.rosterSize)) {
+      var pairNextTurn = getNextSnakePick(currentPick + 1, options.slot || 8, options.teams || 8);
+      var hasNextAfterPair = (!phase.totalPicks || pairNextTurn <= phase.totalPicks) &&
+        (!phase.rosterSize || phase.myPickCount + 2 < phase.rosterSize);
       pair = planBackToBack(availableRows, rosterCounts, rosterLimits, {
         stdDev: stdDev, skaterRepl: skaterRepl,
-        nextTurn: getNextSnakePick(currentPick + 1, options.slot || 8, options.teams || 8),
+        nextTurn: hasNextAfterPair ? pairNextTurn : null,
         calibration: calibration,
         currentPick: currentPick
       });
@@ -837,12 +887,6 @@
   }
 
   /**
-   * Generalized EVONA Head-to-Head Trade-Off Evaluator
-   * Fully accounts for cross-positional alternatives and dual survival odds:
-   * EV(Pick B) = VORP(B) + P(A)*VORP(A) + (1-P(A))*VORP(A')
-   * EV(Pick A) = VORP(A) + P(B)*VORP(B) + (1-P(B))*VORP(B')
-   */
-  /**
    * Fallback if you miss `player`: the survival-weighted expected best of the
    * still-available players at the same primary position at your next turn,
    * excluding `player` and anyone in `excludeNames`. It must not include the
@@ -876,6 +920,12 @@
     return { name: "(expected " + group + " fallback)", adjVorp: expected };
   }
 
+  /**
+   * Generalized EVONA Head-to-Head Trade-Off Evaluator
+   * Fully accounts for cross-positional alternatives and dual survival odds:
+   * EV(Pick B) = VORP(B) + P(A)*VORP(A) + (1-P(A))*VORP(A')
+   * EV(Pick A) = VORP(A) + P(B)*VORP(B) + (1-P(B))*VORP(B')
+   */
   function comparePlayersGameTheory(playerA, playerB, nextAltA, nextAltB, targetTurn, stdDev, availableRows) {
     if (!playerA || !playerB) return null;
     stdDev = stdDev || 7.0;
@@ -900,7 +950,6 @@
       : Math.max(0, vorpB - dropB);
 
     var lossA = Math.max(0.1, vorpA - altVorpA);
-    var lossB = Math.max(0.1, vorpB - altVorpB);
 
     var adpA = (playerA.adp === null) ? 999 : (playerA.adp || 100);
     var adpB = (playerB.adp === null) ? 999 : (playerB.adp || 100);
@@ -917,8 +966,6 @@
     var deltaEV = evOption1 - evOption2;
     var waitOnA = deltaEV >= 0;
 
-    var threshold = lossA > 0 ? (lossB / lossA) : 1.0;
-
     var verdict = waitOnA
       ? "EXPLOIT MARKET: Take " + playerB.name + " now. Wait on " + playerA.name + " (ΔEV: +" + deltaEV.toFixed(1) + " pts, " + (pA * 100).toFixed(0) + "% survival)."
       : "LOCK IN VALUE: Draft " + playerA.name + " now. Do not gamble on ADP (ΔEV: +" + Math.abs(deltaEV).toFixed(1) + " pts for Option 2).";
@@ -927,10 +974,8 @@
       playerA: playerA,
       playerB: playerB,
       lossA: lossA,
-      lossB: lossB,
       pSurviveA: pA,
       pSurviveB: pB,
-      threshold: threshold,
       evOption1: evOption1,
       evOption2: evOption2,
       deltaEV: deltaEV,
@@ -988,10 +1033,18 @@
           " cliff with +" + Math.abs(netGain).toFixed(1) + " net EV gain."
       };
     }
+    var survivalNote;
+    if (cand.survivalProb < 0.35) {
+      survivalNote = "Unlikely to be there by Turn #" + targetTurn + " (" + survPct + " survival).";
+    } else if (cand.survivalProb <= 0.75) {
+      survivalNote = "Toss-up to survive to Turn #" + targetTurn + " (" + survPct + " survival).";
+    } else {
+      survivalNote = "Likely still there at Turn #" + targetTurn + " (" + survPct + " survival).";
+    }
     return {
       badgeText: "🏆 TOP VALUE (VORP " + cand.adjVorp.toFixed(1) + ")",
       badgeClass: "badge-gt-winner",
-      advice: "Locks in dominant overall board value (" + cand.adjVorp.toFixed(1) + " VORP). Miss him now and he will not survive to Turn #" + targetTurn + "."
+      advice: "Locks in dominant overall board value (" + cand.adjVorp.toFixed(1) + " VORP). " + survivalNote
     };
   }
 
@@ -1086,8 +1139,6 @@
         ev2: ev.ev2,
         netGain: ev.netGain,
         vsPlayer: ref ? ref.name : "",
-        vsPos: ref ? ref.posLabel : "",
-        vsSurv: ref ? ref.survivalProb : 0,
         badgeText: badge.badgeText,
         badgeClass: badge.badgeClass,
         advice: badge.advice,
@@ -1235,7 +1286,9 @@
     var captureRatio = totalExpected > 0 ? totalCaptured / totalExpected : null;
     var grade = null;
     var gradeLabel = "No picks recorded";
-    if (picksCount > 0 && captureRatio !== null) {
+    if (picksCount > 0 && captureRatio === null) {
+      gradeLabel = "Cannot be graded - expected VORP not positive";
+    } else if (picksCount > 0 && captureRatio !== null) {
       if (captureRatio >= 1.05) { grade = "A"; gradeLabel = "Elite draft - beat the board"; }
       else if (captureRatio >= 0.95) { grade = "B"; gradeLabel = "Solid draft - at or above expectation"; }
       else if (captureRatio >= 0.88) { grade = "C"; gradeLabel = "Average draft - roughly ADP-fair"; }
@@ -1267,21 +1320,10 @@
   function computePositionalBalance(myPicks, rosterLimits, picksCount) {
     var counts = { C: 0, F: 0, D: 0, G: 0 };
     for (var m = 0; m < myPicks.length; m++) {
-      var mp = myPicks[m];
-      var positions = mp.pos || [];
-      if (!positions.length) continue;
-      if (positions.length === 1 && positions[0] === "C") {
-        if (counts.C < (rosterLimits.C || 3)) counts.C++;
-        else counts.F++;
-      } else if (positions.indexOf("C") !== -1 && positions.indexOf("F") !== -1) {
-        if (counts.C < (rosterLimits.C || 3)) counts.C++;
-        else counts.F++;
-      } else {
-        for (var q = 0; q < positions.length; q++) {
-          if (counts[positions[q]] !== undefined) counts[positions[q]]++;
-        }
-      }
+      var positions = myPicks[m].pos || [];
+      if (positions.length) tallyPlayer(counts, positions, rosterLimits);
     }
+    delete counts.total;
     var balanceSlots = [];
     var posOrder = ["C", "F", "D", "G"];
     var filledTotal = 0;
@@ -1292,7 +1334,8 @@
       var bCount = counts[bp] || 0;
       var bLimit = rosterLimits[bp] || 0;
       var status;
-      if (bCount === 0) { status = "EMPTY (critical)"; hasEmpty = true; }
+      if (bCount === 0 && bLimit === 0) { status = "FILLED"; }
+      else if (bCount === 0) { status = "EMPTY (critical)"; hasEmpty = true; }
       else if (bCount < bLimit) { status = "LIGHT"; }
       else if (bCount === bLimit) { status = "FILLED"; }
       else { status = "OVER"; }
@@ -1448,7 +1491,7 @@
     var seed = (cfg.seed !== undefined) ? cfg.seed : options.seed;
     var rng = (seed !== undefined && seed !== null) ? mulberry32(seed) : Math.random;
     return {
-      teams: clampMcInt("teams", cfg.teams || draftOrder),
+      teams: clampMcInt("teams", cfg.teams || options.teams || draftOrder),
       slot: clampMcInt("slot", cfg.slot || options.slot),
       rounds: clampMcInt("rounds", rounds),
       simulations: clampMcInt("simulations", simulations),
@@ -1476,19 +1519,29 @@
     return targetNames;
   }
 
-  // Pool of remaining players (drafted & mine excluded) + missing targets.
+  // Pool of remaining players (drafted & mine excluded) + unranked/missing targets.
   function buildMonteCarloPool(players, targetNames, draftedSet, mineSet) {
     var rows = players || [];
     var pool = [];
+    var unrankedByName = {};
     var nameSet = {};
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
       var name = row.name || row.n;
       if (!name || nameSet[name]) continue;
       nameSet[name] = true;
-      var adp = resolveAdp(row);
-      if (adp === null) continue;
       if (draftedSet[name] || mineSet[name]) continue;
+      var adp = resolveAdp(row);
+      if (adp === null) {
+        if (targetNames.indexOf(name) !== -1) {
+          unrankedByName[name] = {
+            name: name,
+            id: row.id !== undefined ? row.id : i,
+            pos: row.pos || row.p || []
+          };
+        }
+        continue;
+      }
       pool.push({
         name: name,
         id: row.id !== undefined ? row.id : i,
@@ -1498,15 +1551,21 @@
         isTarget: targetNames.indexOf(name) !== -1
       });
     }
+    var unrankedTargets = [];
     var missingTargets = [];
     for (var m = 0; m < targetNames.length; m++) {
+      var tName = targetNames[m];
+      if (unrankedByName[tName]) {
+        unrankedTargets.push(unrankedByName[tName]);
+        continue;
+      }
       var found = false;
       for (var f = 0; f < pool.length; f++) {
-        if (pool[f].isTarget && pool[f].name === targetNames[m]) { found = true; break; }
+        if (pool[f].isTarget && pool[f].name === tName) { found = true; break; }
       }
-      if (!found) missingTargets.push(targetNames[m]);
+      if (!found) missingTargets.push(tName);
     }
-    return { pool: pool, missingTargets: missingTargets };
+    return { pool: pool, unrankedTargets: unrankedTargets, missingTargets: missingTargets };
   }
 
   // One simulated draft walk (fixed RNG call order for seeded stability).
@@ -1559,7 +1618,7 @@
   }
 
   // Aggregate per-target survival probabilities from the simulation hits.
-  function aggregateMonteCarloResults(pool, targetNames, missingTargets, perTargetHits, simulations, rounds, myPicks) {
+  function aggregateMonteCarloResults(pool, targetNames, missingTargets, unrankedTargets, perTargetHits, simulations, rounds, myPicks) {
     var targetResults = [];
     for (var g = 0; g < pool.length; g++) {
       if (!pool[g].isTarget) continue;
@@ -1575,6 +1634,21 @@
         pos: pEntry.pos,
         drafted: false,
         roundSurvival: rs
+      });
+    }
+    for (var ui = 0; ui < unrankedTargets.length; ui++) {
+      var uEntry = unrankedTargets[ui];
+      var uRs = {};
+      for (var ur = 1; ur <= rounds; ur++) {
+        uRs[ur] = (myPicks[ur] === undefined) ? null : 1;
+      }
+      targetResults.push({
+        name: uEntry.name,
+        id: uEntry.id,
+        adp: null,
+        pos: uEntry.pos,
+        drafted: false,
+        roundSurvival: uRs
       });
     }
     for (var mi = 0; mi < missingTargets.length; mi++) {
@@ -1606,6 +1680,7 @@
 
     var built = buildMonteCarloPool(players, targetNames, draftedSet, mineSet);
     var pool = built.pool;
+    var unrankedTargets = built.unrankedTargets;
     var missingTargets = built.missingTargets;
 
     var maxPick = teams * rounds;
@@ -1624,7 +1699,7 @@
       simulateOneDraft(pool, rng, noiseStd, slot, teams, currentPick, maxPick, targetNames, perTargetHits);
     }
 
-    var targetResults = aggregateMonteCarloResults(pool, targetNames, missingTargets, perTargetHits, simulations, rounds, myPicks);
+    var targetResults = aggregateMonteCarloResults(pool, targetNames, missingTargets, unrankedTargets, perTargetHits, simulations, rounds, myPicks);
 
     return {
       simulations: simulations,
@@ -1713,7 +1788,7 @@
   function tallyPlayer(counts, positions, limits) {
     counts.total = (counts.total || 0) + 1;
     if (positions.indexOf('C') !== -1 && (positions.length === 1 || positions.indexOf('F') !== -1)) {
-      if ((counts.C || 0) < (limits.C || 3)) counts.C = (counts.C || 0) + 1;
+      if ((counts.C || 0) < getSlotLimit(limits, 'C', 3)) counts.C = (counts.C || 0) + 1;
       else counts.F = (counts.F || 0) + 1;
     } else {
       positions.forEach(function (posKey) {
@@ -1742,6 +1817,7 @@
     getNextSnakePick: getNextSnakePick,
     getPickDetails: getPickDetails,
     isMyTurn: isMyTurn,
+    buildRosterLimits: buildRosterLimits,
     getRosterCounts: getRosterCounts,
     getFlexUsed: getFlexUsed,
     getMustFillGroups: getMustFillGroups,
