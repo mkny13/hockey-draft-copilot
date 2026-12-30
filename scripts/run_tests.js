@@ -7,6 +7,9 @@ const path = require('path');
 
 const DEFAULT_TIMEOUT_MS = 120000;
 const DEFAULT_SLOW_MS = 10000;
+// How long test process groups get to act on a forwarded signal before SIGKILL.
+const INTERRUPT_GRACE_MS = 500;
+const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 const BUDGET_FILE = path.resolve(__dirname, '..', 'test', 'timing_budget.json');
 const LEAK_SENTINEL = '__COPILOT_RUNNER_LEAKS__';
@@ -154,6 +157,21 @@ function classifyOutcome({ file, rawOutcome, elapsedMs, leaks, diff, budget, bud
   return { outcome: 'pass', notes };
 }
 
+// Each test file leads its own process group (POSIX), so a negative pid reaches
+// everything it spawned, short of processes that start a group of their own.
+function killProcessGroup(child, signal) {
+  if (!child.pid) return;
+  try {
+    if (process.platform === 'win32') child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch (err) {
+    if (err.code === 'ESRCH') return; // group already gone
+    try {
+      child.kill(signal);
+    } catch (_) {}
+  }
+}
+
 function resolveTestFile(file, repoRoot) {
   if (path.isAbsolute(file) && fs.existsSync(file)) {
     return file;
@@ -212,7 +230,10 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
       cwd: repoRoot,
       env: { ...process.env, TMPDIR: privateTmp, TMP: privateTmp, TEMP: privateTmp },
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     });
+    const running = { child, tmpDir: privateTmp };
+    if (opts.active) opts.active.add(running);
 
     child.stdout.on('data', (chunk) => {
       if (bufferOutput) {
@@ -237,21 +258,18 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
 
     timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child.kill('SIGTERM');
-      } catch (_) {}
+      killProcessGroup(child, 'SIGTERM');
 
-      forceKillTimer = setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch (_) {}
-      }, 1000);
+      forceKillTimer = setTimeout(() => killProcessGroup(child, 'SIGKILL'), 1000);
       forceKillTimer.unref();
 
       const hardCloseTimer = setTimeout(() => {
         if (!settled) {
           settled = true;
           cleanup();
+          // A process outside the group may still hold the pipes open.
+          child.stdout.destroy();
+          child.stderr.destroy();
           removePrivateTmp();
           flushBufferedOutput();
           const elapsedMs = Date.now() - startTime;
@@ -270,9 +288,14 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
     function cleanup() {
       if (timer) clearTimeout(timer);
       if (forceKillTimer) clearTimeout(forceKillTimer);
+      if (opts.active) opts.active.delete(running);
     }
 
+    // Kill leftovers as soon as the test exits: one holding stdout would delay 'close'.
+    child.on('exit', () => killProcessGroup(child, 'SIGKILL'));
+
     child.on('close', (code) => {
+      killProcessGroup(child, 'SIGKILL');
       if (settled) return;
       settled = true;
       cleanup();
@@ -316,6 +339,7 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
     });
 
     child.on('error', (err) => {
+      killProcessGroup(child, 'SIGKILL');
       if (settled) return;
       settled = true;
       cleanup();
@@ -336,9 +360,9 @@ function runTestFile(file, repoRoot, timeoutMs, slowMs, opts = {}) {
 
 async function runTests(files, options = {}) {
   const repoRoot = options.repoRoot || path.resolve(__dirname, '..');
-  const timeoutMs = (process.env.TEST_TIMEOUT_MS && parseInt(process.env.TEST_TIMEOUT_MS, 10) > 0)
-    ? parseInt(process.env.TEST_TIMEOUT_MS, 10)
-    : DEFAULT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs > 0
+    ? options.timeoutMs
+    : (parseInt(process.env.TEST_TIMEOUT_MS, 10) > 0 ? parseInt(process.env.TEST_TIMEOUT_MS, 10) : DEFAULT_TIMEOUT_MS);
   const slowMs = (process.env.TEST_SLOW_MS && parseInt(process.env.TEST_SLOW_MS, 10) > 0)
     ? parseInt(process.env.TEST_SLOW_MS, 10)
     : DEFAULT_SLOW_MS;
@@ -356,11 +380,29 @@ async function runTests(files, options = {}) {
   const preloadPath = path.join(preloadDir, 'leak_preload.js');
   fs.writeFileSync(preloadPath, leakPreloadSource());
 
+  // Detached test groups no longer get the terminal's Ctrl-C, so forward it.
+  const active = new Set();
+  let interrupted = false;
+  const onSignal = (signal) => {
+    if (interrupted) return;
+    interrupted = true;
+    for (const { child } of active) killProcessGroup(child, signal);
+    setTimeout(() => {
+      for (const { child, tmpDir } of active) {
+        killProcessGroup(child, 'SIGKILL');
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+      fs.rmSync(preloadDir, { recursive: true, force: true });
+      process.exit(128 + os.constants.signals[signal]);
+    }, INTERRUPT_GRACE_MS);
+  };
+  for (const signal of FORWARDED_SIGNALS) process.on(signal, onSignal);
+
   try {
     let nextIndex = 0;
     const workerCount = Math.min(jobs, targetFiles.length);
     async function worker() {
-      while (nextIndex < targetFiles.length) {
+      while (!interrupted && nextIndex < targetFiles.length) {
         const idx = nextIndex++;
         results[idx] = await runTestFile(targetFiles[idx], repoRoot, timeoutMs, slowMs, {
           preloadPath,
@@ -368,11 +410,15 @@ async function runTests(files, options = {}) {
           budgetOff,
           allowlist: options.allowlist,
           bufferOutput,
+          active,
         });
       }
     }
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    // The signal handler exits the process; don't report a partial run.
+    if (interrupted) await new Promise(() => {});
   } finally {
+    for (const signal of FORWARDED_SIGNALS) process.removeListener(signal, onSignal);
     fs.rmSync(preloadDir, { recursive: true, force: true });
   }
 
