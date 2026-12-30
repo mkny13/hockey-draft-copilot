@@ -146,7 +146,8 @@ or not.
 - `mcp/.cache/` (override with `NHL_MCP_CACHE_DIR`). One file per URL, named by the sha1 of the
   URL; each entry is `{ fetchedAt, url, body }`.
 - TTLs: MoneyPuck season CSVs and per-game CSVs 6 h; NHL REST reports, game logs, standings and
-  schedule 1 h; any past season never expires.
+  schedule 1 h. A past season's entry never expires only if it was fetched on or after 1 July of
+  `season + 1` (the season had ended); an earlier entry is refetched.
 - On fetch failure (network, non-2xx, 20 s timeout): a cached copy, however old, is returned with
   `stale: true`. With no cache the tool returns an MCP error naming the URL and status.
 - No background refresh; fetches happen only on demand.

@@ -47,11 +47,12 @@ function createFetcher(opts = {}) {
     }
   }
 
-  // ttl: ms, or Infinity (past seasons never expire), or 0 (no caching).
-  async function fetchText(url, { ttl = TTL.nhl, validate } = {}) {
+  // ttl: ms, or Infinity (never expires), or 0 (no caching).
+  // minFetchedAt: an entry fetched before this time is refetched, whatever its ttl.
+  async function fetchText(url, { ttl = TTL.nhl, minFetchedAt = 0, validate } = {}) {
     const t = now();
     const entry = readEntry(url);
-    if (entry && ttl > 0 && t - entry.fetchedAt < ttl) {
+    if (entry && ttl > 0 && t - entry.fetchedAt < ttl && entry.fetchedAt >= minFetchedAt) {
       runValidate(url, entry.body, validate);
       return { body: entry.body, fetchedAt: entry.fetchedAt, stale: false, cached: true };
     }
