@@ -1,6 +1,6 @@
 // One function per upstream. All take `deps` ({ fetchText, fetchJson, now }) so tests
 // can inject fixtures. Only Node built-ins are used.
-const { parseCsv } = require('./csv');
+const { parseCsv, parseCsvHeader } = require('./csv');
 
 const MP_BASE = 'https://moneypuck.com/moneypuck/playerData';
 const NHL_STATS = 'https://api.nhle.com/stats/rest/en';
@@ -38,8 +38,18 @@ function resolveSeason(season, deps) {
 const seasonId = (season) => `${season}${season + 1}`;
 const ttlFor = (season, base, deps) => (season < currentSeason(deps.now) ? Infinity : base);
 
+function validateMpCsv(url, body) {
+  const cols = new Set(parseCsvHeader(body));
+  if (!cols.has('situation') || (!cols.has('playerId') && !cols.has('team'))) {
+    const e = new Error(`Fetch failed for ${url}: response was not a valid MoneyPuck CSV (missing key headers)`);
+    e.url = url;
+    throw e;
+  }
+}
+
 async function csvRows(deps, url, ttl) {
-  const r = await deps.fetchText(url, { ttl });
+  const r = await deps.fetchText(url, { ttl, validate: (body) => validateMpCsv(url, body) });
+  validateMpCsv(url, r.body);
   return { rows: parseCsv(r.body), fetchedAt: r.fetchedAt, stale: r.stale };
 }
 

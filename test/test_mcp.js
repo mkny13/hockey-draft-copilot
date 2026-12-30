@@ -553,6 +553,80 @@ process.exitCode = 1;
     assert.strictEqual(calls, 2);
     fs.rmSync(dir, { recursive: true, force: true });
   }
+
+  // ---- mcp-data-4: MoneyPuck 200 HTML response & missing/renamed columns ----
+  {
+    // 1. 200 HTML response to goalie_stats errors, is not cached, and is refetched next call
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-mp-html-'));
+    let mpCalls = 0;
+    const validGoalies = fx('mp_goalies.csv');
+    const f = createFetcher({
+      cacheDir: dir,
+      now: () => NOW,
+      fetchImpl: async (url) => {
+        if (/moneypuck\.com/.test(url)) {
+          mpCalls++;
+          const body = mpCalls === 1 ? '<!DOCTYPE html><html><body>Just a moment...</body></html>' : validGoalies;
+          return { ok: true, status: 200, text: async () => body };
+        }
+        throw new Error('unexpected URL: ' + url);
+      },
+    });
+    const htmlDeps = { now: () => NOW, fetchText: f.fetchText, fetchJson: f.fetchJson };
+    await assert.rejects(
+      () => tools.goalie_stats({ season: 2024, situation: '5on5' }, htmlDeps),
+      /MoneyPuck CSV/
+    );
+    assert.strictEqual(fs.readdirSync(dir).length, 0, 'bad MoneyPuck CSV is not cached on disk');
+    const recovered = await tools.goalie_stats({ season: 2024, situation: '5on5' }, htmlDeps);
+    assert.strictEqual(mpCalls, 2, 'MoneyPuck URL is refetched after HTML error');
+    assert(recovered.count > 0 && recovered.goalies.length > 0);
+    fs.rmSync(dir, { recursive: true, force: true });
+
+    // Stubbed fetchText (without createFetcher validate hook) also rejects HTML
+    const { deps: baseDeps } = makeDeps();
+    const stubHtmlDeps = {
+      ...baseDeps,
+      fetchText: async () => ({ body: '<!DOCTYPE html><html>bad</html>', fetchedAt: NOW, stale: false }),
+    };
+    await assert.rejects(
+      () => tools.goalie_stats({ season: 2024, situation: '5on5' }, stubHtmlDeps),
+      /MoneyPuck CSV/
+    );
+
+    // 2. Renamed/missing computed columns emit a warning naming the missing column
+    const renamedGoalies = validGoalies.replace(',xGoals,', ',x_goals,');
+    const renamedDeps = {
+      ...baseDeps,
+      fetchText: async (url, o) => {
+        if (/goalies\.csv/.test(url)) return { body: renamedGoalies, fetchedAt: NOW, stale: false };
+        return baseDeps.fetchText(url, o);
+      },
+    };
+    const gWarn = await tools.goalie_stats({ season: 2025, situation: '5on5' }, renamedDeps);
+    assert(Array.isArray(gWarn.warnings) && gWarn.warnings.some((w) => /\bxGoals\b/.test(w)), 'goalie_stats warns naming xGoals');
+
+    const renamedSkaters = fx('mp_skaters.csv').replace(',I_F_xGoals,', ',i_f_xgoals,');
+    const skWarn = await tools.skater_stats({ season: 2025, situation: '5on5' }, {
+      ...baseDeps,
+      fetchText: async (url, o) => (/skaters\.csv/.test(url) ? { body: renamedSkaters, fetchedAt: NOW, stale: false } : baseDeps.fetchText(url, o)),
+    });
+    assert(Array.isArray(skWarn.warnings) && skWarn.warnings.some((w) => /\bI_F_xGoals\b/.test(w)), 'skater_stats warns naming I_F_xGoals');
+
+    const renamedTeams = fx('mp_teams.csv').replace(',xGoalsFor,', ',xgf,');
+    const tmWarn = await tools.team_stats({ season: 2025, situation: '5on5' }, {
+      ...baseDeps,
+      fetchText: async (url, o) => (/teams\.csv/.test(url) ? { body: renamedTeams, fetchedAt: NOW, stale: false } : baseDeps.fetchText(url, o)),
+    });
+    assert(Array.isArray(tmWarn.warnings) && tmWarn.warnings.some((w) => /\bxGoalsFor\b/.test(w)), 'team_stats warns naming xGoalsFor');
+
+    const renamedGbg = fx('mp_gbg_skater.csv').replace(',I_F_xGoals,', ',ixg_renamed,');
+    const gbgWarn = await tools.player_game_log({ player: 8478402, season: 2025, last_n: 2, include_xg: true }, {
+      ...baseDeps,
+      fetchText: async (url, o) => (/gameByGame/.test(url) ? { body: renamedGbg, fetchedAt: NOW, stale: false } : baseDeps.fetchText(url, o)),
+    });
+    assert(Array.isArray(gbgWarn.warnings) && gbgWarn.warnings.some((w) => /\bI_F_xGoals\b/.test(w)), 'player_game_log warns naming I_F_xGoals');
+  }
   console.log('test_mcp.js: all tests passed');
   process.exitCode = 0;
 })().catch((e) => {
