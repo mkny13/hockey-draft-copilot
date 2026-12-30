@@ -464,12 +464,6 @@ process.exitCode = 1;
     resBad = await post(base, '/api/settings', { currentPick: 2001 });
     assert.strictEqual(resBad.status, 400, 'currentPick > 2000 returns 400');
 
-    // rosterLimits: out-of-range integer returns 400
-    resBad = await post(base, '/api/settings', { rosterLimits: { C: 51 } });
-    assert.strictEqual(resBad.status, 400, 'rosterLimits > 50 returns 400');
-    resBad = await post(base, '/api/settings', { rosterLimits: { C: -1 } });
-    assert.strictEqual(resBad.status, 400, 'rosterLimits < 0 returns 400');
-
     // State is completely unchanged after failed settings
     let afterBad = await json(fetch(`${base}/api/state`));
     assert.strictEqual(afterBad.teams, prevSettings.teams);
@@ -478,22 +472,24 @@ process.exitCode = 1;
     assert.strictEqual(afterBad.currentPick, prevSettings.currentPick);
     assert.deepStrictEqual(afterBad.rosterLimits, prevSettings.rosterLimits);
 
-    // Valid settings update state, and unknown rosterLimits keys / non-integer limits are ignored
+    // Valid settings update state; a posted rosterLimits is ignored (limits come from the board config)
     const okSettings = await json(post(base, '/api/settings', {
       slot: 6,
       teams: 6,
       stdDev: 8.5,
       currentPick: 25,
-      rosterLimits: { C: 4, UNKNOWN_KEY: 99, F: 'non-integer', D: 5 }
+      rosterLimits: { C: 4, D: 5 }
     }));
     assert.strictEqual(okSettings.state.teams, 6);
     assert.strictEqual(okSettings.state.slot, 6);
     assert.strictEqual(okSettings.state.stdDev, 8.5);
     assert.strictEqual(okSettings.state.currentPick, 25);
-    assert.strictEqual(okSettings.state.rosterLimits.C, 4);
-    assert.strictEqual(okSettings.state.rosterLimits.D, 5);
-    assert.strictEqual(okSettings.state.rosterLimits.UNKNOWN_KEY, undefined, 'unknown rosterLimits key ignored');
-    assert.strictEqual(okSettings.state.rosterLimits.F, prevSettings.rosterLimits.F, 'non-integer roster limit ignored');
+    assert.deepStrictEqual(okSettings.state.rosterLimits, prevSettings.rosterLimits, 'posted rosterLimits ignored');
+    for (const ignored of [[1], { C: 51 }, { C: -1 }]) {
+      const res = await post(base, '/api/settings', { rosterLimits: ignored });
+      assert.strictEqual(res.status, 200, 'ignored rosterLimits is not validated');
+      assert.deepStrictEqual((await res.json()).state.rosterLimits, prevSettings.rosterLimits);
+    }
 
     // Partial / empty / malformed bodies: only supplied fields change, response shape is stable
     const partial = await post(base, '/api/settings', { stdDev: 9 });
@@ -505,9 +501,6 @@ process.exitCode = 1;
     assert.strictEqual(partialBody.state.currentPick, 25, 'unsupplied currentPick unchanged');
     const emptyBody = await post(base, '/api/settings', {});
     assert.strictEqual(emptyBody.status, 200, 'empty body returns 200');
-    const badRl = await post(base, '/api/settings', { rosterLimits: [1] });
-    assert.strictEqual(badRl.status, 400);
-    assert.deepStrictEqual(await badRl.json(), { error: 'rosterLimits must be an object' });
     const badTeams = await post(base, '/api/settings', { teams: 'abc' });
     assert.strictEqual(badTeams.status, 400);
     assert.deepStrictEqual(await badTeams.json(), { error: 'teams must be an integer between 2 and 32' });
@@ -518,20 +511,17 @@ process.exitCode = 1;
     const { validateSettings } = srvModule;
     assert.deepStrictEqual(validateSettings({ slot: 3 }, { teams: 8 }), {
       ok: true,
-      settings: { teams: undefined, slot: 3, stdDev: undefined, currentPick: undefined, rosterLimits: undefined }
+      settings: { teams: undefined, slot: 3, stdDev: undefined, currentPick: undefined }
     });
     assert.deepStrictEqual(validateSettings({ teams: 4, slot: 5 }, { teams: 8 }), {
       ok: false, error: 'slot must be an integer between 1 and 4'
     });
     assert.strictEqual(validateSettings(undefined, { teams: 8 }).ok, true);
-    assert.deepStrictEqual(
-      validateSettings({ rosterLimits: { C: '3', BOGUS: 1, F: 'x' } }, { teams: 8 }).settings.rosterLimits,
-      { C: 3 }
-    );
+    assert.strictEqual('rosterLimits' in validateSettings({ rosterLimits: { C: 3 } }, { teams: 8 }).settings, false);
 
     // Restore standard settings for subsequent tests
-    await post(base, '/api/settings', { slot: 5, teams: 8, stdDev: 7.0, currentPick: 20, rosterLimits: prevSettings.rosterLimits });
-    console.log('✓ Settings validation and rosterLimits filtering pass');
+    await post(base, '/api/settings', { slot: 5, teams: 8, stdDev: 7.0, currentPick: 20 });
+    console.log('✓ Settings validation passes and rosterLimits is ignored');
 
     // Pick name validation: >80 chars, empty/whitespace, control chars return 400 and are not recorded
     const tooLongName = 'A'.repeat(81);
@@ -957,6 +947,7 @@ process.exitCode = 1;
     // Post-draft report with the extended limits
     const rep = await json(fetch(`${base}/api/report`));
     assert.strictEqual(rep.success, true);
+    assert.deepStrictEqual(Object.keys(rep).sort(), ['report', 'success']);
     console.log('✓ Report endpoint');
 
     // Roster complete: a full "My Team" stops recommendations before the draft ends
@@ -1103,12 +1094,26 @@ process.exitCode = 1;
     });
     console.log('✓ WebSocket host check: foreign Host handshake rejected');
 
-    // Reset changes the reset id
-    const before = (await json(fetch(`${base}/api/state`))).resetId;
-    await new Promise((r) => setTimeout(r, 5));
-    const after = (await json(post(base, '/api/reset'))).state.resetId;
-    assert.notStrictEqual(before, after);
-    console.log('✓ Reset issues a new reset id');
+    // Reset broadcasts RESET and clears the board
+    await post(base, '/api/pick', { name: 'Reset Probe', manual: true, isMine: true });
+    const wsReset = new WebSocket(`ws://localhost:${port}`);
+    const resetMsg = new Promise((resolve, reject) => {
+      wsReset.on('error', reject);
+      wsReset.on('message', (data) => {
+        const msg = JSON.parse(data);
+        if (msg.type === 'RESET') resolve(msg);
+      });
+    });
+    await new Promise((resolve) => wsReset.on('open', resolve));
+    const resetRes = await json(post(base, '/api/reset'));
+    const msg = await resetMsg;
+    wsReset.close();
+    assert.deepStrictEqual(msg.state.pickHistory, []);
+    assert.strictEqual(msg.state.currentPick, 1);
+    assert.deepStrictEqual(msg.state.drafted, {});
+    assert.deepStrictEqual(msg.state.mine, {});
+    assert.strictEqual(resetRes.state.resetId, undefined, 'resetId is gone');
+    console.log('✓ Reset broadcasts RESET and clears the board');
 
     // WebSocket client whose TCP socket is destroyed does not crash the server
     const wsCrashTest = new WebSocket(`ws://localhost:${port}`);

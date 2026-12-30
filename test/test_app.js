@@ -1325,6 +1325,37 @@ process.exitCode = 1;
     console.log('✓ Comparator includes topMatchup and manual selections past row 40');
   }
 
+  // Cmd+U (and other modified u) must not undo; plain u and Cmd+Z do (#295)
+  {
+    const w = makeAppWindow();
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+    await waitFor(() => w.document.getElementById('board-tbody')?.children.length > 0, { message: 'board rendered' });
+    let undoCount = 0;
+    const stubFetch = w.fetch;
+    w.fetch = (url, opts) => {
+      if (url === '/api/undo') undoCount++; // undo posts no body, so __posts misses it
+      return stubFetch(url, opts);
+    };
+    const undos = () => undoCount;
+    const press = (init) => {
+      const ev = new w.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      w.document.body.dispatchEvent(ev);
+      return ev;
+    };
+    for (const mod of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey']) {
+      const ev = press({ key: 'u', [mod]: true });
+      assert.strictEqual(ev.defaultPrevented, false, `${mod}+u is left to the browser`);
+      assert.strictEqual(undos(), 0, `${mod}+u does not undo`);
+    }
+    press({ key: 'u' });
+    await waitFor(() => undos() === 1, { message: 'plain u undoes' });
+    press({ key: 'z', metaKey: true });
+    await waitFor(() => undos() === 2, { message: 'Cmd+Z undoes' });
+    w.close();
+    console.log('✓ Undo shortcut ignores modified u; plain u and Cmd+Z undo');
+  }
+
   console.log('ALL APP TESTS PASSED!');
   process.exitCode = 0;
 })().catch((err) => {
