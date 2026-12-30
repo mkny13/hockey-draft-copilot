@@ -5,8 +5,9 @@
  *   node scripts/mock_draft.js --slot 5 --verbose          one draft, full log
  *   node scripts/mock_draft.js --slots 1-8 --sims 20       Monte Carlo per slot
  *
- * For every sim the same opponent noise is reused for a "pure ADP" run of our
- * slot, so the lineup-points difference isolates what the engine adds.
+ * For every sim the same opponent noise is reused for a "pure ADP" run and a
+ * "highest adjVorp" (value) run of our slot, so the lineup-points differences
+ * isolate what the engine adds over ADP and over greedy adjVorp ranking.
  */
 const fs = require('fs');
 const path = require('path');
@@ -90,7 +91,8 @@ function makePicker(rng, noise) {
   };
 }
 
-function runDraft(slot, seed, useEngine, verbose) {
+function runDraft(slot, seed, mode, verbose) {
+  const strategy = mode === true || mode === 'engine' ? 'engine' : mode === 'value' ? 'value' : 'adp';
   // Independent noisy view per opponent; our ADP baseline reads the raw ESPN list
   const pickers = Array.from({ length: TEAMS }, (_, i) => makePicker(GT.mulberry32(seed * 100 + i), i + 1 === slot ? 0 : ADP_NOISE));
   const drafted = new Set();
@@ -102,14 +104,16 @@ function runDraft(slot, seed, useEngine, verbose) {
   for (let pick = 1; pick <= TEAMS * ROUNDS; pick++) {
     const { ownerSlot, round } = GT.getPickDetails(pick, TEAMS);
     let chosen;
-    if (ownerSlot === slot && useEngine) {
+    if (ownerSlot === slot && strategy !== 'adp') {
       const counts = GT.getRosterCounts(history, LIMITS);
       const res = GT.evaluateBoard(players, {
         currentPick: pick, slot, teams: TEAMS, stdDev: ADP_NOISE,
         drafted: draftedObj, mine: mineNames, rosterCounts: counts, rosterLimits: LIMITS,
         pickHistory: history
       });
-      const best = (res.liveProtocol && res.liveProtocol.bestPick) || res.availableRows[0];
+      const best = strategy === 'value'
+        ? res.availableRows.slice().sort((a, b) => (b.adjVorp - a.adjVorp) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))[0]
+        : (res.liveProtocol && res.liveProtocol.bestPick) || res.availableRows[0];
       chosen = players.find((p) => p.n === best.name);
     } else {
       chosen = pickers[ownerSlot - 1](drafted, teams[ownerSlot - 1]);
@@ -137,30 +141,35 @@ module.exports = { runDraft };
 
 if (require.main === module) {
   const opt = args();
+  const fmtDiff = (d) => `${d >= 0 ? '+' : ''}${d.toFixed(0)}`;
 
   if (!opt.slots) {
     console.log(`Mock draft: slot ${opt.slot}/${TEAMS}, ${ROUNDS} rounds, seed ${opt.seed}\n`);
-    const eng = runDraft(opt.slot, opt.seed, true, true);
-    const adp = runDraft(opt.slot, opt.seed, false, false);
+    const eng = runDraft(opt.slot, opt.seed, 'engine', true);
+    const adp = runDraft(opt.slot, opt.seed, 'adp', false);
+    const val = runDraft(opt.slot, opt.seed, 'value', false);
     console.log(`\nEngine lineup: ${eng.mineScore.toFixed(0)} pts, rank ${eng.rank}/${TEAMS}, avg opponent ${eng.meanOthers.toFixed(0)}`);
-    console.log(`Pure ADP lineup (same slot/noise): ${adp.mineScore.toFixed(0)} pts, rank ${adp.rank}/${TEAMS}`);
+    console.log(`Pure ADP lineup (same slot/noise): ${adp.mineScore.toFixed(0)} pts, rank ${adp.rank}/${TEAMS} (engine ${fmtDiff(eng.mineScore - adp.mineScore)})`);
+    console.log(`Highest Adj VORP lineup (same slot/noise): ${val.mineScore.toFixed(0)} pts, rank ${val.rank}/${TEAMS} (engine ${fmtDiff(eng.mineScore - val.mineScore)})`);
     console.log('Roster mix:', JSON.stringify(eng.mix));
   } else {
     console.log(`Monte Carlo: ${opt.sims} sims per slot, ${TEAMS} teams, ${ROUNDS} rounds\n`);
-    console.log('slot | engine pts | ADP pts | edge  | edge>0 | engine rank | ADP rank | roster mix (C/F/D/G)');
+    console.log('slot | engine pts | ADP pts | vs ADP | edge>0 | val pts | vs val | engine rank | ADP rank | val rank | roster mix (C/F/D/G)');
     for (let slot = opt.slots[0]; slot <= opt.slots[1]; slot++) {
-      let e = 0, a = 0, wins = 0, er = 0, ar = 0;
+      let e = 0, a = 0, v = 0, wins = 0, er = 0, ar = 0, vr = 0;
       const mix = { C: 0, F: 0, D: 0, G: 0 };
       for (let s = 0; s < opt.sims; s++) {
         const seed = opt.seed * 1000 + s;
-        const eng = runDraft(slot, seed, true, false);
-        const adp = runDraft(slot, seed, false, false);
-        e += eng.mineScore; a += adp.mineScore; er += eng.rank; ar += adp.rank;
+        const eng = runDraft(slot, seed, 'engine', false);
+        const adp = runDraft(slot, seed, 'adp', false);
+        const val = runDraft(slot, seed, 'value', false);
+        e += eng.mineScore; a += adp.mineScore; v += val.mineScore;
+        er += eng.rank; ar += adp.rank; vr += val.rank;
         if (eng.mineScore > adp.mineScore) wins++;
         Object.keys(mix).forEach((k) => { mix[k] += eng.mix[k]; });
       }
       const n = opt.sims;
-      console.log(`${String(slot).padStart(4)} | ${(e / n).toFixed(0).padStart(10)} | ${(a / n).toFixed(0).padStart(7)} | ${((e - a) / n).toFixed(0).padStart(5)} | ${(100 * wins / n).toFixed(0).padStart(5)}% | ${(er / n).toFixed(1).padStart(11)} | ${(ar / n).toFixed(1).padStart(8)} | ${['C', 'F', 'D', 'G'].map((k) => (mix[k] / n).toFixed(1)).join('/')}`);
+      console.log(`${String(slot).padStart(4)} | ${(e / n).toFixed(0).padStart(10)} | ${(a / n).toFixed(0).padStart(7)} | ${fmtDiff((e - a) / n).padStart(6)} | ${(100 * wins / n).toFixed(0).padStart(5)}% | ${(v / n).toFixed(0).padStart(7)} | ${fmtDiff((e - v) / n).padStart(6)} | ${(er / n).toFixed(1).padStart(11)} | ${(ar / n).toFixed(1).padStart(8)} | ${(vr / n).toFixed(1).padStart(8)} | ${['C', 'F', 'D', 'G'].map((k) => (mix[k] / n).toFixed(1)).join('/')}`);
     }
   }
 }
