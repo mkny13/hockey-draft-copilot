@@ -435,8 +435,9 @@
 
     var onTheClock = !draftComplete && !rosterComplete && isMyTurn(currentPick, slot, teams);
     var targetTurn = getNextSnakePick(currentPick, slot, teams);
-    var noNextTurn = (totalPicks > 0 && targetTurn > totalPicks) ||
-      (rosterSize > 0 && (myPickCount + (onTheClock ? 1 : 0)) >= rosterSize);
+    var turnAfterDecided = onTheClock ? targetTurn : getNextSnakePick(targetTurn, slot, teams);
+    var noNextTurn = (totalPicks > 0 && turnAfterDecided > totalPicks) ||
+      (rosterSize > 0 && (myPickCount + 1) >= rosterSize);
 
     var picksUntilTurn = (onTheClock || rosterComplete) ? 0 : Math.max(0, targetTurn - currentPick);
 

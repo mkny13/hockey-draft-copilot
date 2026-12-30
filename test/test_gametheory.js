@@ -1214,6 +1214,50 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   });
   assert.strictEqual(finalRes.shortlist[0].name, 'Safe High VORP', 'Final pick ranks by adjVorp without excluding WAIT (ADP Safe)');
 
+  // Off the clock with 21 of 22 players and only the final pick left (#333)
+  const offClockFinalRes = GT.evaluateBoard(finalRows, {
+    currentPick: 170,
+    slot: 1,
+    teams: 8,
+    drafted: {},
+    mine: finalMine,
+    rosterCounts: { C: 2, F: 5, D: 6, G: 2, total: 21 },
+    rosterLimits: stdLimits
+  });
+  assert.strictEqual(offClockFinalRes.onTheClock, false, 'Off the clock at pick 170 for slot 1');
+  assert.strictEqual(offClockFinalRes.targetTurn, 176, 'Target turn is final pick 176');
+  assert.strictEqual(offClockFinalRes.shortlist[0].name, 'Safe High VORP', 'Off-clock final pick ranks by adjVorp without excluding WAIT (ADP Safe)');
+
+  // Off the clock before the last scheduled turn with missed picks (< 21 recorded)
+  const missedPicksMine = {};
+  for (let i = 0; i < 19; i++) missedPicksMine[`Picked_${i}`] = true;
+  const offClockMissedRes = GT.evaluateBoard(finalRows, {
+    currentPick: 170,
+    slot: 1,
+    teams: 8,
+    drafted: {},
+    mine: missedPicksMine,
+    rosterCounts: { C: 2, F: 3, D: 6, G: 2, total: 19 },
+    rosterLimits: stdLimits
+  });
+  assert.strictEqual(offClockMissedRes.shortlist[0].name, 'Safe High VORP', 'Off-clock before last scheduled turn with missed picks ranks by adjVorp');
+
+  // Off the clock with two picks left: WAIT (ADP Safe) filtering still applies
+  const twoLeftMine = {};
+  for (let i = 0; i < 20; i++) twoLeftMine[`Picked_${i}`] = true;
+  const offClockTwoLeftRes = GT.evaluateBoard(finalRows, {
+    currentPick: 158,
+    slot: 1,
+    teams: 8,
+    drafted: {},
+    mine: twoLeftMine,
+    rosterCounts: { C: 2, F: 4, D: 6, G: 2, total: 20 },
+    rosterLimits: stdLimits
+  });
+  assert.strictEqual(offClockTwoLeftRes.onTheClock, false, 'Off the clock at pick 158 for slot 1');
+  assert.strictEqual(offClockTwoLeftRes.targetTurn, 160, 'Target turn is 160 (two picks left: 160 and 161)');
+  assert.strictEqual(offClockTwoLeftRes.shortlist[0].name, 'Urgent Low VORP', 'Off-clock with two picks left still excludes WAIT (ADP Safe) below best urgent');
+
   const b2bFinalMine = {};
   for (let i = 0; i < 20; i++) b2bFinalMine[`Picked_${i}`] = true;
   const b2bFinalRows = [
