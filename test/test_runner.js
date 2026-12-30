@@ -209,6 +209,31 @@ process.exitCode = 1;
       `expected parallel run (jobs=2) to beat sequential baseline (jobs=1) by >=15%, got par=${parRes.totalElapsedMs}ms vs seq=${seqRes.totalElapsedMs}ms`
     );
 
+    // a file left in the repo fails the run (scratch git repo, never the real one)
+    const scratch = mkTmp('runner-scratch-repo-');
+    const git = (...args) => {
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: scratch, encoding: 'utf8' });
+      assert.strictEqual(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    };
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    const scratchOpts = { repoRoot: scratch, budgetOff: true, allowlist: {} };
+    const clean = await quiet(() => runTests([okFile], scratchOpts));
+    assert.strictEqual(clean.allPassed, true, 'clean fixture in scratch repo must pass');
+    const writerFile = path.join(fixDir, 'fix_repo_write.js');
+    fs.writeFileSync(writerFile, `require('fs').writeFileSync(${JSON.stringify(path.join(scratch, 'leftover.txt'))}, 'x');\n`);
+    errLines.length = 0;
+    const left = await quiet(() => runTests([writerFile, okFile], { ...scratchOpts, jobs: 2 }));
+    assert.strictEqual(left.allPassed, false, 'a new repo file must fail the run');
+    assert(left.results.every((r) => r.outcome === 'pass'), 'a repo file is blamed on the run, not on overlapping files');
+    assert(errLines.some((l) => /GUARD:.*new repo file.*leftover\.txt/.test(l)), `guard should name the leftover file:\n${errLines.join('\n')}`);
+
+    // a git failure fails the run
+    await assert.rejects(
+      quiet(() => runTests([okFile], { ...scratchOpts, repoRoot: mkTmp('runner-not-a-repo-') })),
+      /git/
+    );
+
     console.log('✓ runner guards: leak, dirty, over-budget, missing-budget, allowlist, budget file, parallel execution');
   } finally {
     for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
