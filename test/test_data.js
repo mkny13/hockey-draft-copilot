@@ -152,10 +152,10 @@ console.log('✓ Extension name lookup matches the board');
   const { parseCsv, convert } = require(path.join(__dirname, '..', 'scripts', 'import_rankings_csv.js'));
   const fixtureCsv = read('test/fixtures/rankings_sample.csv');
   const parsed = parseCsv(fixtureCsv);
-  assert.strictEqual(parsed.length, 5, 'parseCsv returns header + 4 rows');
-  assert.strictEqual(parsed[1][3], 'C,LW', 'parseCsv handles quoted comma in Pos');
-  assert.strictEqual(parsed[1][12], 'PP1, C1', 'parseCsv handles quoted comma in Mark');
-  assert.strictEqual(parsed[4][1], 'Skater, Wing', 'parseCsv handles quoted comma in Player');
+  assert.strictEqual(parsed.length, 4, 'parseCsv returns 4 object rows');
+  assert.strictEqual(parsed[0].Pos, 'C,LW', 'parseCsv handles quoted comma in Pos');
+  assert.strictEqual(parsed[0].Mark, 'PP1, C1', 'parseCsv handles quoted comma in Mark');
+  assert.strictEqual(parsed[3].Player, 'Skater, Wing', 'parseCsv handles quoted comma in Player');
 
   const converted = convert(fixtureCsv, data, 'rankings_sample.csv');
   assert.strictEqual(converted.players.length, 4);
@@ -185,6 +185,44 @@ console.log('✓ Extension name lookup matches the board');
   assert.strictEqual(wing.n, 'Skater, Wing');
   assert.strictEqual(wing.adp.yahoo, 55.4);
 
+  // UTF-8 BOM, accent/whitespace normalization, same-named players on different teams, comma-formatted numbers
+  const bomCsv = '\uFEFFRank,Player,Team,Pos,VORP,FanPts,ADP\n1,"Tim Stutzle ",OTT,C,"1,050.2","1,204.5",44.0\n';
+  const accentBase = {
+    config: data.config,
+    players: [
+      { n: 'Tim Stützle', t: 'OTT', adp: { espn: 53.8, average: 50.9, yahoo: 42.0 } },
+      { n: 'Sebastian Aho', t: 'CAR', adp: { espn: 64.9, average: 70.8 } },
+      { n: 'Sebastian Aho', t: 'NYI', adp: { espn: 210.5, average: 225.0 } },
+    ],
+  };
+  const bomConverted = convert(bomCsv, accentBase, 'bom.csv');
+  assert.strictEqual(bomConverted.players[0].rank, 1, 'UTF-8 BOM CSV keeps rank');
+  assert.strictEqual(bomConverted.players[0].n, 'Tim Stutzle', 'trims whitespace from player name');
+  assert.strictEqual(bomConverted.players[0].vorp, 1050.2, 'parses comma-formatted VORP');
+  assert.strictEqual(bomConverted.players[0].fp, 1204.5, 'parses comma-formatted FanPts');
+  assert.strictEqual(bomConverted.players[0].adp.espn, 53.8, 'Stutzle matches Tim Stützle base ESPN ADP');
+  assert.strictEqual(bomConverted.players[0].adp.average, 50.9, 'Stutzle matches Tim Stützle base average ADP');
+  assert.strictEqual(bomConverted.players[0].adp.yahoo, 44.0, 'CSV ADP overrides yahoo ADP');
+
+  const dupCsv = 'Rank,Player,Team,Pos,VORP\n1,Sebastian Aho,CAR,C,80.0\n2,Sebastian Aho,NYI,D,15.0\n';
+  const dupConverted = convert(dupCsv, accentBase, 'dup.csv');
+  assert.strictEqual(dupConverted.players[0].adp.espn, 64.9, 'CAR Sebastian Aho keeps CAR ESPN ADP');
+  assert.strictEqual(dupConverted.players[1].adp.espn, 210.5, 'NYI Sebastian Aho keeps NYI ESPN ADP');
+
+  const uniqueFallbackCsv = 'Rank,Player,Team,Pos,VORP\n1,Tim Stutzle,VGK,C,70.0\n';
+  const uniqueFallbackConverted = convert(uniqueFallbackCsv, accentBase, 'fallback.csv');
+  assert.strictEqual(uniqueFallbackConverted.players[0].adp.espn, 53.8, 'unique normName falls back when team differs');
+
+  const ambigCsv = 'Rank,Player,Team,Pos,VORP\n1,Sebastian Aho,VAN,C,10.0\n';
+  const ambigConverted = convert(ambigCsv, accentBase, 'ambig.csv');
+  assert.strictEqual(ambigConverted.players[0].adp.espn, undefined, 'ambiguous normName without team match does not pick wrong player ADP');
+
+  assert.throws(
+    () => parseCsv('Rank,Player,Team,Pos,VORP\n1,"Connor McDavid,EDM,C,120.5\n2,Cale Makar,COL,D,95.0\n'),
+    /unterminated/i,
+    'parseCsv throws on unterminated quoted field'
+  );
+
   assert.throws(
     () => convert('Rank,Player,Team,Pos\n1,A,EDM,C\n', data),
     /VORP/,
@@ -200,6 +238,23 @@ console.log('✓ Extension name lookup matches the board');
     assert.notStrictEqual(r.status, 0, 'import_rankings_csv must exit non-zero on missing required columns');
     assert(/Pos.*VORP|VORP.*Pos|missing required/i.test(r.stderr), `importer explains missing columns: ${r.stderr}`);
     assert(!fs.existsSync(path.join(impTmp, 'out.json')), 'importer must not write output on invalid CSV');
+
+    const unterminatedCsv = path.join(impTmp, 'unterminated.csv');
+    fs.writeFileSync(unterminatedCsv, 'Rank,Player,Team,Pos,VORP\n1,"Connor McDavid,EDM,C,120.5\n2,Cale Makar,COL,D,95.0\n');
+    const rUnterm = spawnSync(process.execPath, [importer, unterminatedCsv, path.join(impTmp, 'unterm.json')], { encoding: 'utf8' });
+    assert.notStrictEqual(rUnterm.status, 0, 'import_rankings_csv must exit non-zero on unterminated quote');
+    assert(/unterminated/i.test(rUnterm.stderr), `importer explains unterminated quote: ${rUnterm.stderr}`);
+    assert(!fs.existsSync(path.join(impTmp, 'unterm.json')), 'importer must not write output on unterminated quote');
+
+    const warnCsv = path.join(impTmp, 'warn.csv');
+    fs.writeFileSync(warnCsv, 'Player,Team,Pos,VORP\nUnknown Skater,EDM,F,\n');
+    const warnOut = path.join(impTmp, 'warn.json');
+    const rWarn = spawnSync(process.execPath, [importer, warnCsv, warnOut], { encoding: 'utf8' });
+    assert.strictEqual(rWarn.status, 0, `importer succeeds with missing optional columns: ${rWarn.stderr}`);
+    const warnOutput = `${rWarn.stdout}\n${rWarn.stderr}`;
+    assert(/without base ADP/i.test(warnOutput), `importer prints without base ADP count: ${warnOutput}`);
+    assert(/without VORP/i.test(warnOutput), `importer prints without VORP count: ${warnOutput}`);
+    assert(/missing optional columns/i.test(warnOutput), `importer prints missing optional columns: ${warnOutput}`);
 
     const rRoot = spawnSync(process.execPath, [importer, path.join(__dirname, 'fixtures', 'rankings_sample.csv'), boardPath], { encoding: 'utf8' });
     assert.notStrictEqual(rRoot.status, 0, 'import_rankings_csv must refuse to overwrite draft_data.json');
