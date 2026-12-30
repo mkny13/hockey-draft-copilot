@@ -357,6 +357,29 @@ const rsById = GT.roundSurvivalProbabilities(hughesRow.id, [3], 200, {
 assert.strictEqual(rsById.name, 'Quinn Hughes', 'roundSurvivalProbabilities must resolve targets by row id');
 console.log('✓ roundSurvivalProbabilities per-round sleeper estimates pass');
 
+// Non-default team count via options.teams (12-team league, slot 12) and numeric draftOrder
+const rs12 = GT.roundSurvivalProbabilities('Quinn Hughes', [3], 100, {
+  players: rawData.players,
+  teams: 12,
+  slot: 12,
+  seed: 1
+});
+assert.strictEqual(rs12.teams, 12, 'roundSurvivalProbabilities must honor options.teams = 12');
+assert.strictEqual(rs12.myPicks[1], 12, '12-team slot 12 round 1 pick must be 12');
+assert.strictEqual(rs12.myPicks[2], 13, '12-team slot 12 round 2 pick must be 13');
+assert.strictEqual(rs12.myPicks[3], 36, '12-team slot 12 round 3 pick must be 36');
+
+const mcNumericTeams = GT.runMonteCarlo(rawData.players, 12, 3, 20, {
+  slot: 12,
+  seed: 1,
+  targets: ['Quinn Hughes']
+});
+assert.strictEqual(mcNumericTeams.teams, 12, 'runMonteCarlo must honor numeric draftOrder = 12');
+assert.strictEqual(mcNumericTeams.myPicks[1], 12, 'numeric draftOrder 12 slot 12 round 1 pick must be 12');
+assert.strictEqual(mcNumericTeams.myPicks[2], 13, 'numeric draftOrder 12 slot 12 round 2 pick must be 13');
+assert.strictEqual(mcNumericTeams.myPicks[3], 36, 'numeric draftOrder 12 slot 12 round 3 pick must be 36');
+console.log('✓ roundSurvivalProbabilities & numeric draftOrder honor 12-team league');
+
 // Already-drafted targets report 0% survival everywhere
 const rsDrafted = GT.roundSurvivalProbabilities('Quinn Hughes', [3, 4, 5], 200, {
   players: rawData.players,
