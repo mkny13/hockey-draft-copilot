@@ -17,6 +17,17 @@ function currentSeason(now) {
   return d.getMonth() >= 8 ? d.getFullYear() : d.getFullYear() - 1;
 }
 
+function nyDate(now) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(now()));
+  const byType = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${byType.year}-${byType.month}-${byType.day}`;
+}
+
 function resolveSeason(season, deps) {
   if (season == null || season === '') return currentSeason(deps.now);
   const n = Number(season);
@@ -82,7 +93,7 @@ const clubSchedule = (deps, team, season) =>
   webJson(deps, `club-schedule-season/${team}/${seasonId(season)}`, ttlFor(season, NHL_TTL, deps));
 
 module.exports = {
-  SOURCE, resolveSeason, moneypuck, moneypuckGameByGame, nhlStats,
+  SOURCE, currentSeason, nyDate, resolveSeason, moneypuck, moneypuckGameByGame, nhlStats,
   gameLog, landing, standings, schedule, clubSchedule,
   mpSeasonUrl, nhlStatsUrl,
 };

@@ -294,6 +294,78 @@ process.exitCode = 1;
 
     const f = await tools.schedule({ date: '2026-03-10', fields: ['away'] }, deps);
     assert.deepStrictEqual(Object.keys(f.games[0]), ['id', 'away']);
+
+    // 1. schedule({}) uses America/New_York date and returns it in response.date
+    {
+      const eveningUtc = Date.UTC(2026, 9, 13, 1); // 2026-10-13T01:00:00Z = 2026-10-12 21:00 EDT
+      const etCalls = [];
+      const etDeps = {
+        now: () => eveningUtc,
+        fetchText: deps.fetchText,
+        fetchJson: async (url) => {
+          etCalls.push(url);
+          return {
+            data: { gameWeek: [{ date: '2026-10-12', games: [{ id: 1, gameType: 2, startTimeUTC: '2026-10-12T23:00:00Z', gameState: 'FUT', awayTeam: { abbrev: 'TOR' }, homeTeam: { abbrev: 'MTL' } }] }] },
+            fetchedAt: eveningUtc,
+            stale: false,
+          };
+        },
+      };
+      const r = await tools.schedule({}, etDeps);
+      assert.strictEqual(r.date, '2026-10-12');
+      assert(etCalls.some((u) => /schedule\/2026-10-12$/.test(u)), 'fetches America/New_York date');
+      assert.strictEqual(r.games.length, 1);
+    }
+
+    // 2. schedule honours order even when sort is omitted
+    {
+      const orderDeps = {
+        now: () => NOW,
+        fetchText: deps.fetchText,
+        fetchJson: async () => ({
+          data: {
+            gameWeek: [{
+              date: '2026-03-10',
+              games: [
+                { id: 1, gameType: 2, startTimeUTC: '2026-03-10T23:00:00Z', gameState: 'OFF', awayTeam: { abbrev: 'LAK' }, homeTeam: { abbrev: 'BOS' } },
+                { id: 2, gameType: 2, startTimeUTC: '2026-03-11T02:00:00Z', gameState: 'OFF', awayTeam: { abbrev: 'EDM' }, homeTeam: { abbrev: 'VAN' } },
+              ],
+            }],
+          },
+          fetchedAt: NOW,
+          stale: false,
+        }),
+      };
+      const asc = await tools.schedule({ date: '2026-03-10' }, orderDeps);
+      assert.deepStrictEqual(asc.games.map((g) => g.id), [1, 2]);
+      const desc = await tools.schedule({ date: '2026-03-10', order: 'desc' }, orderDeps);
+      assert.deepStrictEqual(desc.games.map((g) => g.id), [2, 1]);
+    }
+
+    // 5. schedule({ team }) excludes preseason (gameType !== 2) and starts from today in NY for current season
+    {
+      const curNow = Date.UTC(2026, 9, 12, 12); // 2026-10-12 08:00 EDT -> season 2026
+      const clubDeps = {
+        now: () => curNow,
+        fetchText: deps.fetchText,
+        fetchJson: async () => ({
+          data: {
+            games: [
+              { id: 10, gameDate: '2026-09-25', gameType: 1, startTimeUTC: '2026-09-26T00:00:00Z', gameState: 'OFF', awayTeam: { abbrev: 'CGY' }, homeTeam: { abbrev: 'EDM' } },
+              { id: 20, gameDate: '2026-10-08', gameType: 2, startTimeUTC: '2026-10-09T01:00:00Z', gameState: 'OFF', awayTeam: { abbrev: 'VAN' }, homeTeam: { abbrev: 'EDM' } },
+              { id: 30, gameDate: '2026-10-12', gameType: 2, startTimeUTC: '2026-10-13T01:00:00Z', gameState: 'FUT', awayTeam: { abbrev: 'EDM' }, homeTeam: { abbrev: 'WPG' } },
+              { id: 40, gameDate: '2026-10-15', gameType: 2, startTimeUTC: '2026-10-16T01:00:00Z', gameState: 'FUT', awayTeam: { abbrev: 'SEA' }, homeTeam: { abbrev: 'EDM' } },
+            ],
+          },
+          fetchedAt: curNow,
+          stale: false,
+        }),
+      };
+      const upcoming = await tools.schedule({ team: 'EDM' }, clubDeps);
+      assert.deepStrictEqual(upcoming.games.map((g) => g.id), [30, 40]);
+      const descAll = await tools.schedule({ team: 'EDM', order: 'desc' }, clubDeps);
+      assert.deepStrictEqual(descAll.games.map((g) => g.id), [40, 30, 20]);
+    }
   }
 
   // ---- standings ----
@@ -308,6 +380,19 @@ process.exitCode = 1;
     assert.strictEqual(now.standings.length, 4);
     assert.strictEqual((await tools.standings({ team: 'tbl' }, deps)).standings.length, 1);
     assert.strictEqual((await tools.standings({ date: '2026-04-01', limit: 2, fields: ['wins'] }, deps)).standings.length, 2);
+
+    // 3. sortRows sorts text columns with localeCompare
+    const alpha = await tools.standings({ sort: 'teamName', order: 'asc' }, deps);
+    assert.deepStrictEqual(
+      alpha.standings.map((s) => s.teamName),
+      ['Colorado Avalanche', 'Edmonton Oilers', 'New York Rangers', 'Tampa Bay Lightning']
+    );
+
+    // 4. standings derives season from date and validates YYYY-MM-DD
+    const hist = await tools.standings({ date: '2024-01-15' }, deps);
+    assert.strictEqual(hist.season, 2023);
+    assert.strictEqual(hist.date, '2024-01-15');
+    await assert.rejects(() => tools.standings({ date: 'bad-date' }, deps), /YYYY-MM-DD/);
   }
 
   // ---- cache ----
