@@ -1339,4 +1339,71 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ buildRosterLimits and zero-slot handling (#290) pass');
 }
 
+// Must-fill with all positive-VORP players at the open slot drafted (#299)
+{
+  const limits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+
+  // 1. Only G open ({ C: 2, F: 8, D: 10, G: 1, total: 21 }), all positive-VORP goalies drafted
+  const noPosGDrafted = {};
+  rawData.players.forEach((p) => {
+    const pos = p.p || p.pos || [];
+    const name = p.n || p.name;
+    if (pos.includes('G') && p.vorp > 0) noPosGDrafted[name] = true;
+  });
+  const gMustRes = GT.evaluateBoard(rawData.players, {
+    currentPick: 169, slot: 1, teams: 8, drafted: noPosGDrafted, mine: {},
+    rosterCounts: { C: 2, F: 8, D: 10, G: 1, total: 21 }, rosterLimits: limits
+  });
+  assert(gMustRes.shortlist.length > 0, 'G must-fill shortlist is non-empty');
+  assert(gMustRes.shortlist.every((p) => p.pos.includes('G')), 'Every shortlist entry fills G when only G is open');
+  assert(gMustRes.availableRows.some((p) => !p.pos.includes('G')), 'availableRows stays unfiltered for UI display');
+  for (let i = 1; i < gMustRes.shortlist.length; i++) {
+    const prev = gMustRes.shortlist[i - 1], cur = gMustRes.shortlist[i];
+    assert(prev.adjVorp > cur.adjVorp || (prev.adjVorp === cur.adjVorp && prev.name < cur.name),
+      'G must-fill shortlist remains strictly ordered');
+  }
+  if (gMustRes.topMatchup) {
+    assert(gMustRes.topMatchup.playerA.pos.includes('G') && gMustRes.topMatchup.playerB.pos.includes('G'),
+      'G must-fill topMatchup only considers goalies');
+  }
+
+  // 2. Only D open ({ C: 2, F: 12, D: 5, G: 2, total: 21 }), all positive-VORP defensemen drafted
+  const noPosDDrafted = {};
+  rawData.players.forEach((p) => {
+    const pos = p.p || p.pos || [];
+    const name = p.n || p.name;
+    if (pos.includes('D') && p.vorp > 0) noPosDDrafted[name] = true;
+  });
+  const dMustRes = GT.evaluateBoard(rawData.players, {
+    currentPick: 169, slot: 1, teams: 8, drafted: noPosDDrafted, mine: {},
+    rosterCounts: { C: 2, F: 12, D: 5, G: 2, total: 21 }, rosterLimits: limits
+  });
+  assert(dMustRes.shortlist.length > 0, 'D must-fill shortlist is non-empty');
+  assert(dMustRes.shortlist.every((p) => p.pos.includes('D')), 'Every shortlist entry fills D when only D is open');
+  assert(dMustRes.availableRows.some((p) => !p.pos.includes('D')), 'availableRows stays unfiltered for D must-fill');
+  for (let i = 1; i < dMustRes.shortlist.length; i++) {
+    const prev = dMustRes.shortlist[i - 1], cur = dMustRes.shortlist[i];
+    assert(prev.adjVorp > cur.adjVorp || (prev.adjVorp === cur.adjVorp && prev.name < cur.name),
+      'D must-fill shortlist remains strictly ordered');
+  }
+
+  // 3. planBackToBack with two slots left (D and G open, remaining G has negative VORP)
+  const b2bMustRows = [
+    { id: 1, name: 'Center Star', pos: ['C'], vorp: 80, fp: 300, dropoff: 0, rank: 1, adp: 10 },
+    { id: 2, name: 'Wing Star', pos: ['F'], vorp: 75, fp: 290, dropoff: 0, rank: 2, adp: 11 },
+    { id: 3, name: 'Def One', pos: ['D'], vorp: 20, fp: 210, dropoff: 5, rank: 3, adp: 150 },
+    { id: 4, name: 'Def Two', pos: ['D'], vorp: 19, fp: 209, dropoff: 5, rank: 4, adp: 155 },
+    { id: 5, name: 'Neg Goalie', pos: ['G'], vorp: -20, fp: 140, dropoff: 0, rank: 5, adp: 165 }
+  ];
+  const b2bMustRes = GT.evaluateBoard(b2bMustRows, {
+    currentPick: 168, slot: 8, teams: 8, drafted: {}, mine: {},
+    rosterCounts: { C: 2, F: 8, D: 5, G: 1, total: 20 }, rosterLimits: limits
+  });
+  assert(b2bMustRes.pair, 'Back-to-back with two slots left produces a pair');
+  const pairPositions = [b2bMustRes.pair.first.pos[0], b2bMustRes.pair.second.pos[0]].sort();
+  assert.deepStrictEqual(pairPositions, ['D', 'G'], 'planBackToBack with D and G open fills both starter slots even when G has negative VORP');
+
+  console.log('✓ Must-fill shortlist and pair planner with negative-VORP open slots (#299) pass');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');
