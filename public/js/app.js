@@ -765,9 +765,51 @@
   }
 
   function renderComparatorOptions() {
-    var available = state.evalResult.availableRows.slice(0, 40);
+    var allAvailable = state.evalResult.availableRows;
+    var available = allAvailable.slice(0, 40);
     var curValA = cmpSelectA.value;
     var curValB = cmpSelectB.value;
+
+    var topMatchup = state.evalResult.topMatchup;
+    var isDraftedA = curValA && (state.drafted[curValA] || state.mine[curValA]);
+    var isDraftedB = curValB && (state.drafted[curValB] || state.mine[curValB]);
+
+    if (state.autoComparator || !curValA || !curValB || isDraftedA || isDraftedB) {
+      if (topMatchup && topMatchup.playerA && topMatchup.playerB) {
+        curValA = topMatchup.playerA.name;
+        curValB = topMatchup.playerB.name;
+      }
+    }
+
+    var seen = Object.create(null);
+    for (var i = 0; i < available.length; i++) {
+      seen[available[i].name] = true;
+    }
+
+    var extraNames = [];
+    if (topMatchup && topMatchup.playerA) extraNames.push(topMatchup.playerA.name);
+    if (topMatchup && topMatchup.playerB) extraNames.push(topMatchup.playerB.name);
+    if (curValA && !isDraftedA) extraNames.push(curValA);
+    if (curValB && !isDraftedB) extraNames.push(curValB);
+
+    var needed = Object.create(null);
+    var hasNeeded = false;
+    for (var k = 0; k < extraNames.length; k++) {
+      var nm = extraNames[k];
+      if (nm && !seen[nm]) {
+        needed[nm] = true;
+        hasNeeded = true;
+      }
+    }
+    if (hasNeeded) {
+      for (var j = 40; j < allAvailable.length; j++) {
+        var cand = allAvailable[j];
+        if (needed[cand.name] && !seen[cand.name]) {
+          available.push(cand);
+          seen[cand.name] = true;
+        }
+      }
+    }
 
     cmpSelectA.innerHTML = '<option value="">Select Sleeper (A)...</option>';
     cmpSelectB.innerHTML = '<option value="">Select Imminent (B)...</option>';
@@ -783,17 +825,6 @@
       optB.value = p.name;
       optB.textContent = p.name + " (" + p.posLabel + ", ESPN ADP " + (p.adp || "N/A") + ")";
       cmpSelectB.appendChild(optB);
-    }
-
-    var topMatchup = state.evalResult.topMatchup;
-    var isDraftedA = curValA && (state.drafted[curValA] || state.mine[curValA]);
-    var isDraftedB = curValB && (state.drafted[curValB] || state.mine[curValB]);
-
-    if (state.autoComparator || !curValA || !curValB || isDraftedA || isDraftedB) {
-      if (topMatchup && topMatchup.playerA && topMatchup.playerB) {
-        curValA = topMatchup.playerA.name;
-        curValB = topMatchup.playerB.name;
-      }
     }
 
     if (curValA) cmpSelectA.value = curValA;

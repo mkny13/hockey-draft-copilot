@@ -1197,6 +1197,134 @@ process.exitCode = 1;
     console.log('✓ Bug scan 2026-12 UI regression tests pass');
   }
 
+  // 14. Comparator includes topMatchup and manual selections past row 40 in availableRows
+  {
+    const players = [
+      { id: 1, rank: 1, name: 'Top Safe Star', team: 'EDM', pos: ['C'], rawPos: ['C'], posLabel: 'C', tier: 'C1', prnk: 'C1', vorp: 200, fp: 450, adp: 25.0 }
+    ];
+    for (let i = 1; i <= 44; i++) {
+      players.push({
+        id: i + 1,
+        rank: i + 1,
+        name: `Mid Safe ${i}`,
+        team: 'TOR',
+        pos: ['F'],
+        rawPos: ['F'],
+        posLabel: 'F',
+        tier: 'F1',
+        prnk: 'F1',
+        vorp: 190 - i,
+        fp: 400 - i,
+        adp: 35.0 + i
+      });
+    }
+    // Row 45 (index 45, past slice(0, 40)): lower VORP than Mid Safe 1..44, but imminent ADP
+    players.push({
+      id: 46,
+      rank: 46,
+      name: 'Late Imminent Row45',
+      team: 'COL',
+      pos: ['D'],
+      rawPos: ['D'],
+      posLabel: 'D',
+      tier: 'D1',
+      prnk: 'D1',
+      vorp: 140,
+      fp: 320,
+      adp: 8.0
+    });
+    // Row 46 (index 46): another available player past row 40 for manual selection test
+    players.push({
+      id: 47,
+      rank: 47,
+      name: 'Manual Sleeper Row46',
+      team: 'BOS',
+      pos: ['G'],
+      rawPos: ['G'],
+      posLabel: 'G',
+      tier: 'G1',
+      prnk: 'G1',
+      vorp: 20,
+      fp: 200,
+      adp: 60.0
+    });
+
+    const customState = {
+      currentPick: 1,
+      slot: 1,
+      teams: 8,
+      stdDev: 7.0,
+      rosterLimits: { C: 4, F: 8, D: 6, G: 2 },
+      drafted: {},
+      mine: {},
+      pickHistory: []
+    };
+
+    const w = makeAppWindow(players, customState);
+    w.eval(gametheoryJs);
+    w.eval(appJs);
+
+    const doc = w.document;
+    await waitFor(
+      () => doc.getElementById('board-tbody')?.children.length === 47,
+      { message: '47-player board rendered' }
+    );
+
+    const selA = doc.getElementById('compare-player-a');
+    const selB = doc.getElementById('compare-player-b');
+    const verdict = doc.getElementById('comparator-verdict');
+
+    assert.strictEqual(selA.value, 'Top Safe Star', 'compare-player-a populated with topMatchup.playerA');
+    assert.strictEqual(selB.value, 'Late Imminent Row45', 'compare-player-b populated with topMatchup.playerB past row 40');
+    assert(!verdict.textContent.includes('Select two distinct players'), 'comparator-verdict should not fall back to empty prompt');
+    assert(verdict.textContent.includes('Option 1') && verdict.textContent.includes('Option 2'), 'comparator-verdict displays EVONA trade-off');
+
+    // Manual selection past row 40 persists across re-renders when autoComparator is off
+    const btnAuto = doc.getElementById('btn-auto-matchup');
+    btnAuto.click(); // toggle autoComparator off
+    // Ensure Manual Sleeper Row46 is selectable via option or added if needed;
+    // first verify we can set selB to Manual Sleeper Row46 if present, or add option to simulate user picking a player
+    // Wait: if Manual Sleeper Row46 is not in top 40 and not in topMatchup, how could a user select it?
+    // Actually, a player could have been in top 40 earlier (e.g. before a pick or filter) or selected via option;
+    // if we add the option and select it, then trigger a PICK_MADE for Mid Safe 1, re-render must preserve Manual Sleeper Row46!
+    const manualOpt = doc.createElement('option');
+    manualOpt.value = 'Manual Sleeper Row46';
+    manualOpt.textContent = 'Manual Sleeper Row46';
+    selB.appendChild(manualOpt);
+    selB.value = 'Manual Sleeper Row46';
+    selB.dispatchEvent(new w.Event('change'));
+
+    await waitFor(
+      () => verdict.textContent.includes('Manual Sleeper Row46'),
+      { message: 'manual selection verdict rendered' }
+    );
+
+    // Trigger re-render via WebSocket PICK_MADE for an unrelated player
+    w.__sockets[0].onmessage({
+      data: JSON.stringify({
+        type: 'PICK_MADE',
+        state: {
+          ...customState,
+          currentPick: 2,
+          drafted: { 'Mid Safe 1': true },
+          pickHistory: [{ pickNumber: 1, name: 'Mid Safe 1', isMine: false, round: 1, pickInRound: 1 }]
+        }
+      })
+    });
+
+    await waitFor(
+      () => doc.getElementById('disp-current-pick').textContent === '2',
+      { message: 'PICK_MADE applied' }
+    );
+
+    assert.strictEqual(selA.value, 'Top Safe Star', 'manual compare-player-a preserved across re-render');
+    assert.strictEqual(selB.value, 'Manual Sleeper Row46', 'manual compare-player-b past row 40 preserved across re-render');
+    assert(verdict.textContent.includes('Manual Sleeper Row46'), 'comparator-verdict still renders manual selection past row 40');
+
+    w.close();
+    console.log('✓ Comparator includes topMatchup and manual selections past row 40');
+  }
+
   console.log('ALL APP TESTS PASSED!');
   process.exitCode = 0;
 })().catch((err) => {
