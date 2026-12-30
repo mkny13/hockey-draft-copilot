@@ -988,10 +988,18 @@
           " cliff with +" + Math.abs(netGain).toFixed(1) + " net EV gain."
       };
     }
+    var survivalNote;
+    if (cand.survivalProb < 0.35) {
+      survivalNote = "Unlikely to be there by Turn #" + targetTurn + " (" + survPct + " survival).";
+    } else if (cand.survivalProb <= 0.75) {
+      survivalNote = "Toss-up to survive to Turn #" + targetTurn + " (" + survPct + " survival).";
+    } else {
+      survivalNote = "Likely still there at Turn #" + targetTurn + " (" + survPct + " survival).";
+    }
     return {
       badgeText: "🏆 TOP VALUE (VORP " + cand.adjVorp.toFixed(1) + ")",
       badgeClass: "badge-gt-winner",
-      advice: "Locks in dominant overall board value (" + cand.adjVorp.toFixed(1) + " VORP). Miss him now and he will not survive to Turn #" + targetTurn + "."
+      advice: "Locks in dominant overall board value (" + cand.adjVorp.toFixed(1) + " VORP). " + survivalNote
     };
   }
 
