@@ -66,6 +66,7 @@ process.exitCode = 1;
     assert.strictEqual(rows[1].a, 'q "z"');
     assert.strictEqual(rows[1].c, '');
     assert.deepStrictEqual(parseCsv(''), []);
+    assert.throws(() => parseCsv('a,b\n"unterminated,2\n'), /unterminated/i);
     const teams = parseCsv(fx('mp_teams.csv'));
     assert.strictEqual(teams[0].team, teams[0].name, 'duplicate header still maps by name');
   }
