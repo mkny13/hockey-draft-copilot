@@ -106,7 +106,8 @@ function runDraft(slot, seed, useEngine, verbose) {
       const counts = GT.getRosterCounts(history, LIMITS);
       const res = GT.evaluateBoard(players, {
         currentPick: pick, slot, teams: TEAMS, stdDev: ADP_NOISE,
-        drafted: draftedObj, mine: mineNames, rosterCounts: counts, rosterLimits: LIMITS
+        drafted: draftedObj, mine: mineNames, rosterCounts: counts, rosterLimits: LIMITS,
+        pickHistory: history
       });
       const best = (res.liveProtocol && res.liveProtocol.bestPick) || res.availableRows[0];
       chosen = players.find((p) => p.n === best.name);
