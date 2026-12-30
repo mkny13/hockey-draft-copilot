@@ -29,6 +29,11 @@ function parseRows(text) {
   return rows;
 }
 
+function parseCsvHeader(text) {
+  const rows = parseRows(String(text).replace(/^﻿/, '')).filter((r) => r.length > 1 || (r.length === 1 && r[0] !== ''));
+  return rows.length ? rows[0] : [];
+}
+
 function parseCsv(text) {
   const rows = parseRows(String(text).replace(/^﻿/, '')).filter((r) => r.length > 1 || (r.length === 1 && r[0] !== ''));
   if (!rows.length) return [];
@@ -40,4 +45,4 @@ function parseCsv(text) {
   });
 }
 
-module.exports = { parseCsv };
+module.exports = { parseCsv, parseCsvHeader };

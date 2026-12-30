@@ -33,13 +33,29 @@ function createFetcher(opts = {}) {
     } catch (e) { /* cache is best-effort */ }
   }
 
+  function dropEntry(url) {
+    try { fs.unlinkSync(cachePath(url)); } catch (e) { /* nothing cached */ }
+  }
+
+  function runValidate(url, body, validate) {
+    if (!validate) return;
+    try {
+      validate(body);
+    } catch (err) {
+      dropEntry(url);
+      throw err;
+    }
+  }
+
   // ttl: ms, or Infinity (past seasons never expire), or 0 (no caching).
-  async function fetchText(url, { ttl = TTL.nhl } = {}) {
+  async function fetchText(url, { ttl = TTL.nhl, validate } = {}) {
     const t = now();
     const entry = readEntry(url);
     if (entry && ttl > 0 && t - entry.fetchedAt < ttl) {
+      runValidate(url, entry.body, validate);
       return { body: entry.body, fetchedAt: entry.fetchedAt, stale: false, cached: true };
     }
+    let body;
     try {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
@@ -48,10 +64,7 @@ function createFetcher(opts = {}) {
         res = await fetchImpl(url, { headers: { 'User-Agent': UA, Accept: '*/*' }, redirect: 'follow', signal: ctl.signal });
       } finally { clearTimeout(timer); }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = await res.text();
-      const fresh = { fetchedAt: t, url, body };
-      writeEntry(url, fresh);
-      return { body, fetchedAt: t, stale: false, cached: false };
+      body = await res.text();
     } catch (err) {
       if (entry) return { body: entry.body, fetchedAt: entry.fetchedAt, stale: true, cached: true };
       const status = /HTTP (\d+)/.exec(err.message);
@@ -59,6 +72,10 @@ function createFetcher(opts = {}) {
       e.url = url;
       throw e;
     }
+    runValidate(url, body, validate);
+    const fresh = { fetchedAt: t, url, body };
+    writeEntry(url, fresh);
+    return { body, fetchedAt: t, stale: false, cached: false };
   }
 
   async function fetchJson(url, o) {
@@ -67,7 +84,7 @@ function createFetcher(opts = {}) {
       return { ...r, data: JSON.parse(r.body) };
     } catch (err) {
       // A 200 with a non-JSON body was already cached; drop it so it is not served until the TTL ends.
-      try { fs.unlinkSync(cachePath(url)); } catch (e) { /* nothing cached */ }
+      dropEntry(url);
       const e = new Error(`Fetch failed for ${url}: response was not valid JSON`);
       e.url = url;
       throw e;

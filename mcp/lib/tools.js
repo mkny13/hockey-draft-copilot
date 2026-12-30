@@ -90,6 +90,15 @@ function hasField(rows, name) {
   return rows.some((r) => lookupField(r, name) !== undefined);
 }
 
+function warnMissingColumns(rows, cols, warnings) {
+  if (!rows.length) return;
+  const first = rows[0];
+  const missing = cols.filter((c) => !(c in first));
+  if (missing.length) {
+    warnings.push(`MoneyPuck data missing expected column(s): ${missing.join(', ')}`);
+  }
+}
+
 const ID_FIELDS = ['playerId', 'name'];
 
 // Shapes one row, applies `fields` (or the defaults), warns about unknown fields once.
@@ -166,6 +175,12 @@ function goalieComputed(mp) {
   return c;
 }
 
+const GOALIE_REQUIRED_COLS = [
+  'xGoals', 'goals', 'lowDangerxGoals', 'lowDangerGoals',
+  'mediumDangerxGoals', 'mediumDangerGoals', 'highDangerxGoals', 'highDangerGoals',
+  'icetime', 'ongoal',
+];
+
 async function goalieStats(args = {}, deps) {
   const t = track(deps);
   const warnings = [];
@@ -176,6 +191,7 @@ async function goalieStats(args = {}, deps) {
   const mpP = S.moneypuck(t.deps, season, 'goalies');
   const nhlP = situation === 'all' ? S.nhlStats(t.deps, 'goalie/summary', season) : null;
   const [mp, nhl] = await Promise.all([mpP, nhlP]);
+  warnMissingColumns(mp.rows, GOALIE_REQUIRED_COLS, warnings);
   const nhlById = new Map(nhl ? nhl.rows.map((r) => [r.playerId, r]) : []);
   if (!nhl) warnings.push('official NHL columns (wins, losses, savePct, ...) are all-situations only; they are omitted for situation != all');
   let rows = [];
@@ -212,6 +228,10 @@ function skaterComputed(mp) {
   };
 }
 
+const SKATER_REQUIRED_COLS = [
+  'I_F_goals', 'I_F_xGoals', 'I_F_shotsOnGoal', 'OnIce_F_xGoals', 'OnIce_A_xGoals',
+];
+
 async function skaterStats(args = {}, deps) {
   const t = track(deps);
   const warnings = [];
@@ -226,6 +246,7 @@ async function skaterStats(args = {}, deps) {
     all ? S.nhlStats(t.deps, 'skater/realtime', season) : null,
     all ? S.nhlStats(t.deps, 'skater/timeonice', season) : null,
   ]);
+  warnMissingColumns(mp.rows, SKATER_REQUIRED_COLS, warnings);
   const nhlById = new Map();
   if (all) {
     for (const src of [sum, rt, toi]) {
@@ -279,6 +300,11 @@ async function loadStandings(deps, season, date) {
   return (r.data.standings || []).map(flatten);
 }
 
+const TEAM_REQUIRED_COLS = [
+  'iceTime', 'xGoalsFor', 'xGoalsAgainst', 'highDangerxGoalsAgainst',
+  'highDangerxGoalsFor', 'goalsFor', 'goalsAgainst',
+];
+
 async function teamStats(args = {}, deps) {
   const t = track(deps);
   const warnings = [];
@@ -291,6 +317,7 @@ async function teamStats(args = {}, deps) {
     S.nhlStats(t.deps, 'team/summary', season),
     loadStandings(t.deps, season),
   ]);
+  warnMissingColumns(mp.rows, TEAM_REQUIRED_COLS, warnings);
   const abbrevByName = new Map(stand.map((s) => [N.normalize(s.teamName), N.normalizeTeam(s.teamAbbrev)]));
   const sumByAbbrev = new Map();
   for (const r of sum.rows) {
@@ -368,6 +395,7 @@ async function playerGameLog(args = {}, deps) {
   });
   if (args.include_xg) {
     const gbg = await S.moneypuckGameByGame(t.deps, id, isGoalie ? 'goalies' : 'skaters');
+    warnMissingColumns(gbg.rows, isGoalie ? ['xGoals', 'goals'] : ['I_F_xGoals', 'I_F_hits', 'shotsBlockedByPlayer'], warnings);
     const byGame = new Map();
     for (const raw of gbg.rows) {
       const m = coerce(raw);
