@@ -19,7 +19,11 @@ function freePort() {
 
 async function startServer(stateFile) {
   const port = await freePort();
-  const env = Object.assign({}, process.env, { PORT: String(port), DRAFT_STATE_FILE: stateFile });
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    DRAFT_STATE_FILE: stateFile,
+    DRAFT_DATA_FILE: path.join(ROOT, 'draft_data.json')
+  });
   delete env.HOST;
   const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: 'ignore' });
   const base = `http://localhost:${port}`;

@@ -72,7 +72,11 @@ async function startServer(stateFile, envOverrides = {}, maxAttempts = 3, getPor
   let lastError = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const port = await getPort();
-    const env = Object.assign({}, process.env, { PORT: String(port), DRAFT_STATE_FILE: stateFile }, envOverrides);
+    const env = Object.assign({}, process.env, {
+      PORT: String(port),
+      DRAFT_STATE_FILE: stateFile,
+      DRAFT_DATA_FILE: path.join(ROOT, 'draft_data.json')
+    }, envOverrides);
     if (!('HOST' in envOverrides)) {
       delete env.HOST;
     }
@@ -327,6 +331,7 @@ process.exitCode = 1;
     console.log('✓ Roster limits derive from the league config (stale saved limits ignored)');
 
     // Prebuilt name index: findPlayer resolves accented, punctuated, and unknown names
+    process.env.DRAFT_DATA_FILE = path.join(ROOT, 'draft_data.json');
     const srvModule = require('../server.js');
     const pStutzle = srvModule.findPlayer('Tim Stützle');
     assert(pStutzle && pStutzle.n === 'Tim Stutzle' && pStutzle.t === 'OTT', 'findPlayer resolves accented name through prebuilt Map');
@@ -791,9 +796,9 @@ process.exitCode = 1;
 
     // Revalidation after file modification: server answers 200 with full body
     const tmpBoardDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-board-'));
-    const localBoardFile = path.join(ROOT, 'draft_data.local.json');
-    fs.copyFileSync(path.join(ROOT, 'draft_data.json'), localBoardFile);
-    const srvBoard = await startServer(path.join(tmpBoardDir, 'state.json'));
+    const tempBoardFile = path.join(tmpBoardDir, 'draft_data.json');
+    fs.copyFileSync(path.join(ROOT, 'draft_data.json'), tempBoardFile);
+    const srvBoard = await startServer(path.join(tmpBoardDir, 'state.json'), { DRAFT_DATA_FILE: tempBoardFile });
     try {
       const bRes1 = await fetch(`${srvBoard.base}/draft_data.json`);
       assert.strictEqual(bRes1.status, 200);
@@ -807,9 +812,9 @@ process.exitCode = 1;
 
       // Modify the board file
       await new Promise((r) => setTimeout(r, 150));
-      const sampleBoard = JSON.parse(fs.readFileSync(localBoardFile, 'utf8'));
+      const sampleBoard = JSON.parse(fs.readFileSync(tempBoardFile, 'utf8'));
       sampleBoard._testTimestamp = Date.now();
-      fs.writeFileSync(localBoardFile, JSON.stringify(sampleBoard));
+      fs.writeFileSync(tempBoardFile, JSON.stringify(sampleBoard));
 
       const bResCond2 = await fetch(`${srvBoard.base}/draft_data.json`, {
         headers: { 'If-None-Match': bEtag1, 'cache-control': 'max-age=0' }
@@ -819,10 +824,29 @@ process.exitCode = 1;
       assert(bText2.includes('_testTimestamp'), 'Contains modified content in body');
     } finally {
       await terminate(srvBoard.child);
-      if (fs.existsSync(localBoardFile)) fs.unlinkSync(localBoardFile);
       fs.rmSync(tmpBoardDir, { recursive: true, force: true });
     }
     console.log('✓ GET /draft_data.json answers 304 to matching ETag and 200 with full body after file changes');
+
+    // DRAFT_DATA_FILE override takes precedence for both league config and player lookup
+    const tmpOverrideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-override-'));
+    const overrideBoardFile = path.join(tmpOverrideDir, 'override_board.json');
+    fs.writeFileSync(overrideBoardFile, JSON.stringify({
+      config: { league: { teams: 8, slots: { C: 2, F: 6, D: 6, G: 2, UTIL: 1, BN: 3 } } },
+      players: [{ n: 'Scratch Override Player', t: 'TOR', p: ['C'], adp: 1, fp: 300, vorp: 100 }]
+    }));
+    const srvOverride = await startServer(path.join(tmpOverrideDir, 'state.json'), { DRAFT_DATA_FILE: overrideBoardFile });
+    try {
+      const ovState = await json(fetch(`${srvOverride.base}/api/state`));
+      assert.strictEqual(ovState.rosterLimits.FLEX, 4, 'DRAFT_DATA_FILE overrides league BN/FLEX limits');
+      const ovPick = await json(post(srvOverride.base, '/api/pick', { name: 'Scratch Override Player' }));
+      assert.strictEqual(ovPick.pick.team, 'TOR', 'DRAFT_DATA_FILE overrides player board lookup');
+      assert.deepStrictEqual(ovPick.pick.pos, ['C']);
+    } finally {
+      await terminate(srvOverride.child);
+      fs.rmSync(tmpOverrideDir, { recursive: true, force: true });
+    }
+    console.log('✓ DRAFT_DATA_FILE overrides board config and player lookup');
 
     // Evaluation snapshot for the HUD
     let ev = await json(fetch(`${base}/api/evaluation`));
@@ -1189,7 +1213,11 @@ process.exitCode = 1;
     // Starting a second server on a busy port prints readable message and exits non-zero without stack trace
     const busyChild = spawn(process.execPath, ['server.js'], {
       cwd: ROOT,
-      env: Object.assign({}, process.env, { PORT: String(port), DRAFT_STATE_FILE: path.join(tmp, 'busy.json') }),
+      env: Object.assign({}, process.env, {
+        PORT: String(port),
+        DRAFT_STATE_FILE: path.join(tmp, 'busy.json'),
+        DRAFT_DATA_FILE: path.join(ROOT, 'draft_data.json')
+      }),
       stdio: ['ignore', 'pipe', 'pipe']
     });
     activeChildren.add(busyChild);
@@ -1355,6 +1383,7 @@ process.exitCode = 1;
       const startEnv = Object.assign({}, process.env, {
         PORT: String(startPort),
         DRAFT_STATE_FILE: startStateFile,
+        DRAFT_DATA_FILE: path.join(ROOT, 'draft_data.json'),
         PATH: `${tmpStart}${path.delimiter}${process.env.PATH || ''}`
       });
       delete startEnv.HOST;

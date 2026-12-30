@@ -144,6 +144,7 @@ function extractServerEnvDefaults(serverSource, vars) {
   for (const name of vars) {
     const re = new RegExp(
       `process\\.env\\.${name}\\b[^;\\n]*?(?:\\|\\||\\?\\?)\\s*` +
+      `(?:\\([^;\\n]*?:\\s*)?` +
       `(?:path\\.join\\([^)]*?['"]([^'"]+)['"]\\s*\\)|['"]([^'"]*)['"]|(-?\\d+(?:\\.\\d+)?)\\b)`
     );
     const m = serverSource.match(re);
