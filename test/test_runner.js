@@ -18,8 +18,40 @@ function mkTmp(prefix) {
   return d;
 }
 
+// Node exits 0 when only an unsettled promise remains, so an async test file must
+// start out failing and clear the exit code as the last thing it does.
+function asyncExitGuardProblem(source) {
+  const lines = source.split('\n').map((l) => l.trimEnd());
+  const start = lines.findIndex((l) => /^(?:;|void |await )?\(\s*async\b|^async function main\b/.test(l));
+  if (start === -1) return null;
+  if (!lines.slice(0, start).includes('process.exitCode = 1;')) {
+    return 'needs a top-level `process.exitCode = 1;` before the async IIFE';
+  }
+  const end = lines.findIndex((l, i) => i > start && /^\}\)\(\)/.test(l));
+  if (end === -1) return 'async runner must be a top-level `(async () => { ... })()` IIFE';
+  const last = lines.slice(start + 1, end).filter((l) => l.trim()).pop() || '';
+  if (last.trim() !== 'process.exitCode = 0;') {
+    return '`process.exitCode = 0;` must be the last statement of the async IIFE';
+  }
+  return null;
+}
+
+process.exitCode = 1;
 (async () => {
   try {
+    // --- async exit-code guard ---
+    const guarded = 'process.exitCode = 1;\n(async () => {\n  await x;\n  process.exitCode = 0;\n})().catch(f);\n';
+    assert.strictEqual(asyncExitGuardProblem(guarded), null);
+    assert.strictEqual(asyncExitGuardProblem('const a = 1;\n'), null, 'synchronous files need no guard');
+    assert(asyncExitGuardProblem(guarded.replace('process.exitCode = 1;\n', '')), 'missing initial exitCode = 1');
+    assert(asyncExitGuardProblem(guarded.replace('  process.exitCode = 0;\n', '')), 'missing final exitCode = 0');
+    assert(asyncExitGuardProblem(guarded.replace('  await x;\n  process.exitCode = 0;', '  process.exitCode = 0;\n  await x;')), 'exitCode = 0 must be last');
+    assert(asyncExitGuardProblem('async function main() {}\nmain();\n'), 'unguarded async main');
+    for (const f of fs.readdirSync(__dirname).filter((n) => /^test_.*\.js$/.test(n))) {
+      const problem = asyncExitGuardProblem(fs.readFileSync(path.join(__dirname, f), 'utf8'));
+      assert.strictEqual(problem, null, `test/${f}: ${problem}`);
+    }
+
     // --- pure helpers ---
     assert.deepStrictEqual(parseLeakSentinel(`noise\n${LEAK_SENTINEL} ["Timeout","TCPServerWrap"]\n`), ['Timeout', 'TCPServerWrap']);
     assert.deepStrictEqual(parseLeakSentinel('nothing here'), []);
@@ -150,6 +182,13 @@ function mkTmp(prefix) {
     assert.notStrictEqual(cli.status, 0, 'npm test must exit non-zero for a leaking test file');
     assert(/^leak\s+fix_leak\.js/m.test(cli.stdout), `summary should show leak:\n${cli.stdout}`);
 
+    // an await that never settles must be reported as fail, not pass
+    const hangFile = path.join(fixDir, 'fix_unsettled.js');
+    fs.writeFileSync(hangFile, 'process.exitCode = 1;\n(async () => {\n  await new Promise(() => {});\n  process.exitCode = 0;\n})();\n');
+    const hung = await quiet(() => runTests([hangFile], { budget: { 'fix_unsettled.js': 5000 }, budgetOff: false, allowlist: {} }));
+    assert.strictEqual(hung.results[0].outcome, 'fail', 'unsettled await must fail');
+    assert.strictEqual(hung.allPassed, false);
+
     // parallel execution with jobs > 1 finishes faster than sequential (jobs=1) and preserves file order
     const parA = path.join(fixDir, 'fix_par_a.js');
     const parB = path.join(fixDir, 'fix_par_b.js');
@@ -174,6 +213,7 @@ function mkTmp(prefix) {
   } finally {
     for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
   }
+  process.exitCode = 0;
 })().catch((err) => {
   console.error(err);
   process.exit(1);

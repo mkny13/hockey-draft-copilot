@@ -253,6 +253,7 @@ function makeAppWindow(customPlayers, customState, customReport, customFetchResp
   return w;
 }
 
+process.exitCode = 1;
 (async () => {
   // 1. Content Security Policy meta tag exists in public/index.html
   {
@@ -1197,6 +1198,7 @@ function makeAppWindow(customPlayers, customState, customReport, customFetchResp
   }
 
   console.log('ALL APP TESTS PASSED!');
+  process.exitCode = 0;
 })().catch((err) => {
   console.error(err);
   process.exit(1);
