@@ -1147,4 +1147,104 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   console.log('✓ topPlayerBadge reflects survivalProb across all three bands');
 }
 
+// Engine clean-ups from audit #262 (#305)
+{
+  const stdLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+
+  // 1. Final pick (no next turn): rank by adjVorp descending (including ADP-safe),
+  //    and back-to-back final pair drops the third expectedNext term.
+  const finalMine = {};
+  for (let i = 0; i < 21; i++) finalMine[`Picked_${i}`] = true;
+  const finalRows = [
+    { n: 'Safe High VORP', p: ['F'], posLabel: 'F', vorp: 30, fp: 267, adp: 200, dropoff: 0 },
+    { n: 'Urgent Low VORP', p: ['F'], posLabel: 'F', vorp: 10, fp: 247, adp: 1, dropoff: 25 },
+    { n: 'F Repl', p: ['F'], posLabel: 'F', vorp: 0, fp: 237, adp: 250, dropoff: 0 }
+  ];
+  const finalRes = GT.evaluateBoard(finalRows, {
+    currentPick: 176,
+    slot: 1,
+    teams: 8,
+    drafted: {},
+    mine: finalMine,
+    rosterCounts: { C: 2, F: 5, D: 6, G: 2, total: 21 },
+    rosterLimits: stdLimits
+  });
+  assert.strictEqual(finalRes.shortlist[0].name, 'Safe High VORP', 'Final pick ranks by adjVorp without excluding WAIT (ADP Safe)');
+
+  const b2bFinalMine = {};
+  for (let i = 0; i < 20; i++) b2bFinalMine[`Picked_${i}`] = true;
+  const b2bFinalRows = [
+    { n: 'Pair A', p: ['F'], posLabel: 'F', vorp: 25, fp: 262, adp: 170 },
+    { n: 'Pair B', p: ['F'], posLabel: 'F', vorp: 20, fp: 257, adp: 172 },
+    { n: 'Leftover Star', p: ['F'], posLabel: 'F', vorp: 15, fp: 252, adp: 200 },
+    { n: 'F Repl', p: ['F'], posLabel: 'F', vorp: 0, fp: 237, adp: 250 }
+  ];
+  const b2bFinalRes = GT.evaluateBoard(b2bFinalRows, {
+    currentPick: 168,
+    slot: 8,
+    teams: 8,
+    drafted: {},
+    mine: b2bFinalMine,
+    rosterCounts: { C: 2, F: 4, D: 6, G: 2, total: 20 },
+    rosterLimits: stdLimits
+  });
+  assert(b2bFinalRes.pair, 'Back-to-back final pair still plans the pair');
+  assert.strictEqual(b2bFinalRes.pair.nextTurn, null, 'Final pair has nextTurn === null');
+  assert.strictEqual(b2bFinalRes.pair.ev, 45, 'Final pair EV omits expectedNext third term (25 + 20 = 45)');
+  assert(!b2bFinalRes.liveProtocol.subtext.includes('(#null)'), 'Protocol subtext must not print (#null)');
+
+  // 2. Monte Carlo: undrafted targets without ADP are reported as drafted: false with survival 1
+  const mcNoAdpPlayers = [
+    { id: 1, name: 'Ranked Player', pos: ['C'], vorp: 50, adp: { espn: 5 } },
+    { id: 2, name: 'Unranked Available', pos: ['F'], vorp: 10 },
+    { id: 3, name: 'Unranked Drafted', pos: ['D'], vorp: 5 }
+  ];
+  const mcNoAdp = GT.runMonteCarlo(
+    mcNoAdpPlayers,
+    {
+      teams: 8,
+      slot: 1,
+      currentPick: 10,
+      drafted: { 'Unranked Drafted': true },
+      seed: 123,
+      targets: ['Ranked Player', 'Unranked Available', 'Unranked Drafted']
+    },
+    3,
+    20
+  );
+  const availTarget = mcNoAdp.targets.find((t) => t.name === 'Unranked Available');
+  const draftedTarget = mcNoAdp.targets.find((t) => t.name === 'Unranked Drafted');
+  assert.strictEqual(availTarget.drafted, false, 'Unranked available target is not marked drafted');
+  assert.strictEqual(availTarget.adp, null);
+  assert.strictEqual(availTarget.roundSurvival[1], null, 'Passed round remains null for unranked target');
+  assert.strictEqual(availTarget.roundSurvival[2], 1, 'Remaining round survival is 1 for unranked target');
+  assert.strictEqual(availTarget.roundSurvival[3], 1, 'Remaining round survival is 1 for unranked target');
+  assert.strictEqual(draftedTarget.drafted, true, 'Drafted unranked target is still marked drafted');
+  assert.strictEqual(draftedTarget.roundSurvival[2], 0);
+
+  // 3. computeDynamicCliffs preserves a live cliff of 0 instead of falling back to static dropoff
+  const tiedCliffs = GT.computeDynamicCliffs([
+    { name: 'Tied A', pos: ['C'], rawVorp: 50, dropoff: 64 },
+    { name: 'Tied B', pos: ['C'], rawVorp: 50, dropoff: 64 }
+  ]);
+  assert.strictEqual(tiedCliffs['Tied A'], 0, 'Tied VORP yields live cliff of 0, not static dropoff');
+
+  // 4. computeGradeSummary / gradeDraft distinguishes ungradable drafts from empty drafts
+  const ungradablePlayers = [
+    { name: 'NegPick', pos: ['F'], vorp: -10, adp: { espn: 1 } }
+  ];
+  const ungradableGrade = GT.gradeDraft(
+    [{ pickNumber: 1, name: 'NegPick', pos: ['F'], isMine: true }],
+    ungradablePlayers,
+    { teams: 8, slot: 1, rosterLimits: { C: 2, F: 6, D: 6, G: 2 } }
+  );
+  assert.strictEqual(ungradableGrade.summary.picksCount, 1);
+  assert.strictEqual(ungradableGrade.summary.captureRatio, null);
+  assert.strictEqual(ungradableGrade.summary.grade, null);
+  assert.notStrictEqual(ungradableGrade.summary.gradeLabel, 'No picks recorded');
+  assert(/cannot be graded/i.test(ungradableGrade.summary.gradeLabel), 'Ungradable draft label explains it cannot be graded');
+
+  console.log('✓ Engine clean-ups from audit #262 (#305) pass');
+}
+
 console.log('ALL GAMETHEORY TESTS PASSED!');
