@@ -200,6 +200,7 @@ function normalizeAssetPath(raw) {
   }
 }
 
+process.exitCode = 1;
 (async () => {
   let tmp = null;
   try {
@@ -1425,6 +1426,7 @@ function normalizeAssetPath(raw) {
 } finally {
   killAllActiveChildren();
 }
+  process.exitCode = 0;
 })().catch((err) => {
   killAllActiveChildren();
   console.error(err);

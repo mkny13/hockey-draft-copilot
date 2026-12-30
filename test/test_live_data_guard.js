@@ -41,6 +41,7 @@ const post = (base, url, body) => fetch(base + url, {
 });
 const state = async (base) => (await fetch(base + '/api/state')).json();
 
+process.exitCode = 1;
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-guard-'));
   const stateFile = path.join(tmp, 'state.json');
@@ -196,4 +197,5 @@ const state = async (base) => (await fetch(base + '/api/state')).json();
     if (child) child.kill('SIGKILL');
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  process.exitCode = 0;
 })().catch((err) => { console.error(err); process.exit(1); });

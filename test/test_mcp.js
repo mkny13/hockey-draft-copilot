@@ -55,6 +55,7 @@ function makeDeps() {
   return { deps, calls };
 }
 
+process.exitCode = 1;
 (async () => {
   // ---- csv ----
   {
@@ -461,6 +462,7 @@ function makeDeps() {
     fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log('test_mcp.js: all tests passed');
+  process.exitCode = 0;
 })().catch((e) => {
   console.error(e);
   process.exit(1);

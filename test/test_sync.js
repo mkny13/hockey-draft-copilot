@@ -150,6 +150,7 @@ function runExtension(html, stored, opts) {
 
 const names = (w) => w.__posts.map((p) => p.name);
 
+process.exitCode = 1;
 (async () => {
   // 1. Wrapper + available list + toast: only the toast's player, with round/pick, and no ownership guess
   {
@@ -1274,4 +1275,5 @@ const names = (w) => w.__posts.map((p) => p.name);
   }
 
   console.log('ALL SYNC TESTS PASSED!');
+  process.exitCode = 0;
 })().catch((err) => { console.error(err); process.exit(1); });
