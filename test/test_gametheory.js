@@ -772,7 +772,7 @@ const gdSteals = [
   gdPicks[1], gdPicks[2], gdPicks[0]
 ];
 
-// Defaults omitted: default rosterLimits { C: 3, F: 5, D: 4, G: 2 }.
+// Defaults omitted: default rosterLimits { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 }.
 const gdDefaults = GT.gradeDraft(gdHistory, gdPlayers);
 assert.deepStrictEqual(gdDefaults, {
   graded: true,
@@ -783,12 +783,12 @@ assert.deepStrictEqual(gdDefaults, {
   positionalBalance: {
     counts: { C: 0, F: 2, D: 0, G: 0 },
     slots: [
-      { pos: 'C', count: 0, limit: 3, status: 'EMPTY (critical)' },
-      { pos: 'F', count: 2, limit: 5, status: 'LIGHT' },
-      { pos: 'D', count: 0, limit: 4, status: 'EMPTY (critical)' },
+      { pos: 'C', count: 0, limit: 2, status: 'EMPTY (critical)' },
+      { pos: 'F', count: 2, limit: 6, status: 'LIGHT' },
+      { pos: 'D', count: 0, limit: 6, status: 'EMPTY (critical)' },
       { pos: 'G', count: 0, limit: 2, status: 'EMPTY (critical)' }
     ],
-    fillRatio: 0.14285714285714285,
+    fillRatio: 0.125,
     verdict: 'Unbalanced - at least one starting position empty'
   }
 });
@@ -825,7 +825,7 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert.strictEqual(bad.teams, 8);
   assert.strictEqual(bad.rounds, 10);
   assert.strictEqual(bad.simulations, 1, 'negative simulations clamp to 1');
-  assert.strictEqual(bad.slot, 1);
+  assert.strictEqual(bad.slot, 8);
   assert.strictEqual(bad.currentPick, 1);
   assert.strictEqual(bad.noiseStd, 7);
   const zero = GT.runMonteCarlo(mcPlayers187, { teams: 'x', slot: 0, seed: 3, stdDev: 4, targets: ['P20'] }, 0, 0);
@@ -1321,6 +1321,87 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert.strictEqual(cSlotBalance.status, 'FILLED', 'C0 position with 0 drafted is FILLED, not EMPTY (critical)');
 
   console.log('✓ buildRosterLimits and zero-slot handling (#290) pass');
+}
+
+// No-flex (FLEX: 0) leagues & shared fallback defaults (#304)
+{
+  const noFlexLimits = { C: 2, F: 6, D: 6, G: 2, UTIL: 0, FLEX: 0 };
+
+  // 1. getMustFillGroups activates when FLEX === 0, stays null when FLEX is missing
+  assert.deepStrictEqual(
+    GT.getMustFillGroups({ C: 2, F: 6, D: 6, G: 1, total: 15 }, noFlexLimits),
+    ['G'],
+    'FLEX: 0 league must-fill activates when remaining picks equal open starter slots'
+  );
+  assert.strictEqual(
+    GT.getMustFillGroups({ C: 2, F: 6, D: 6, G: 2, total: 16 }, noFlexLimits),
+    null,
+    'FLEX: 0 league must-fill is null when all starters are filled'
+  );
+  assert.strictEqual(
+    GT.getMustFillGroups({ C: 2, F: 6, D: 6, G: 1, total: 15 }, { C: 2, F: 6, D: 6, G: 2 }),
+    null,
+    'Missing FLEX still leaves must-fill off (roster size unknown)'
+  );
+
+  // 2. evaluateBoard/computeDraftPhase completes after 128 picks for C2 F6 D6 G2 with FLEX: 0
+  const phase128 = GT.evaluateBoard(rawData.players.slice(0, 20), {
+    currentPick: 128,
+    slot: 8,
+    teams: 8,
+    rosterLimits: noFlexLimits
+  });
+  assert.strictEqual(phase128.draftComplete, false, 'Pick 128 of 128 is not draftComplete');
+
+  const phase129 = GT.evaluateBoard(rawData.players.slice(0, 20), {
+    currentPick: 129,
+    slot: 8,
+    teams: 8,
+    rosterLimits: noFlexLimits
+  });
+  assert.strictEqual(phase129.draftComplete, true, 'Pick 129 of 128 is draftComplete');
+
+  // 3. getDiminishingMultiplier returns 0.35 (past whole roster) when FLEX === 0 and count >= limit,
+  //    while missing FLEX still uses the legacy 0.85 / 0.65 / 0.35 curve
+  assert.strictEqual(
+    GT.getDiminishingMultiplier(['G'], { C: 0, F: 0, D: 0, G: 2 }, noFlexLimits),
+    0.35,
+    'FLEX: 0 gives overflow player 0.35 (past the whole roster)'
+  );
+  assert.strictEqual(
+    GT.getDiminishingMultiplier(['C'], { C: 2, F: 0, D: 0, G: 0 }, noFlexLimits),
+    1.0,
+    'FLEX: 0 gives C->F spill 1.0 when F has open slots'
+  );
+  assert.strictEqual(
+    GT.getDiminishingMultiplier(['G'], { C: 0, F: 0, D: 0, G: 2 }, { C: 2, F: 6, D: 6, G: 2 }),
+    0.85,
+    'Missing FLEX retains legacy 0.85 curve for first overflow'
+  );
+
+  // 4. evaluateBoard without rosterLimits completes after 176 picks (22 * 8)
+  const default176 = GT.evaluateBoard(rawData.players.slice(0, 20), { currentPick: 176 });
+  assert.strictEqual(default176.draftComplete, false, 'evaluateBoard without limits is not complete at pick 176');
+
+  const default177 = GT.evaluateBoard(rawData.players.slice(0, 20), { currentPick: 177 });
+  assert.strictEqual(default177.draftComplete, true, 'evaluateBoard without limits completes after 176 picks');
+
+  // 5. Default slot (8) and teams (8) agree across getNextSnakePick, evaluateBoard, and runMonteCarlo
+  assert.strictEqual(GT.getNextSnakePick(1), 8, 'getNextSnakePick defaults slot=8, teams=8');
+  assert.strictEqual(GT.getNextSnakePick(8), 9, 'getNextSnakePick pick 8 defaults slot=8, teams=8');
+  const evalDefaultSlot = GT.evaluateBoard(rawData.players.slice(0, 20), { currentPick: 1 });
+  assert.strictEqual(evalDefaultSlot.targetTurn, 8, 'evaluateBoard defaults slot=8, teams=8');
+  const mcDefaultSlot = GT.runMonteCarlo(
+    rawData.players.slice(0, 30),
+    { currentPick: 1, seed: 42, targets: [rawData.players[0].name] },
+    2,
+    10
+  );
+  assert.strictEqual(mcDefaultSlot.slot, 8, 'runMonteCarlo defaults slot=8');
+  assert.strictEqual(mcDefaultSlot.teams, 8, 'runMonteCarlo defaults teams=8');
+  assert.deepStrictEqual(mcDefaultSlot.myPicks, { '1': 8, '2': 9 }, 'runMonteCarlo myPicks uses slot=8, teams=8');
+
+  console.log('✓ No-flex (FLEX: 0) leagues & shared fallback defaults (#304) pass');
 }
 
 console.log('ALL GAMETHEORY TESTS PASSED!');

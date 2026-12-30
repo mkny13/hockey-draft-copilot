@@ -18,6 +18,10 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
+  var DEFAULT_ROSTER_LIMITS = { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+  var DEFAULT_SLOT = 8;
+  var DEFAULT_TEAMS = 8;
+
   /**
    * Standard normal cumulative distribution function (CDF)
    * Abramowitz & Stegun formula 7.1.26 (error < 1.5e-7)
@@ -113,8 +117,8 @@
    * Snake Draft Turn Schedule Calculator
    */
   function getNextSnakePick(currentPick, slot, teams) {
-    slot = parseInt(slot, 10) || 1;
-    teams = parseInt(teams, 10) || 8;
+    slot = parseInt(slot, 10) || DEFAULT_SLOT;
+    teams = parseInt(teams, 10) || DEFAULT_TEAMS;
     currentPick = parseInt(currentPick, 10) || 1;
 
     var rnd = Math.floor((currentPick - 1) / teams) + 1;
@@ -130,7 +134,7 @@
   }
 
   function getPickDetails(overallPick, teams) {
-    teams = parseInt(teams, 10) || 8;
+    teams = parseInt(teams, 10) || DEFAULT_TEAMS;
     var round = Math.floor((overallPick - 1) / teams) + 1;
     var pickInRound = ((overallPick - 1) % teams) + 1;
     var isOdd = (round % 2) === 1;
@@ -198,7 +202,7 @@
    * Returns null while there is slack, or when the roster size is unknown.
    */
   function getMustFillGroups(counts, limits) {
-    if (!limits || !limits.FLEX) return null;
+    if (!limits || !isNumericLimit(limits.FLEX)) return null;
     var size = (limits.C || 0) + (limits.F || 0) + (limits.D || 0) + (limits.G || 0) + limits.FLEX;
     var remaining = size - ((counts && counts.total) || 0);
     var open = [];
@@ -243,14 +247,15 @@
    * Multi-position players use the most favorable open slot.
    */
   function getDiminishingMultiplier(positions, myRosterCounts, limits) {
-    limits = limits || { C: 3, F: 5, D: 4, G: 2 };
+    limits = limits || DEFAULT_ROSTER_LIMITS;
     if (!positions || !positions.length) return 1.0;
 
     // Starter overflow goes to the shared flex pool: UTIL (one skater, full
     // value) then bench (BENCH_VALUE: cover for injuries and byes, but it never
     // scores). Past the whole roster the value collapses. Without FLEX info the
     // old graded discount by overflow count applies.
-    var flexTotal = limits.FLEX || 0;
+    var hasFlex = isNumericLimit(limits.FLEX);
+    var flexTotal = hasFlex ? limits.FLEX : 0;
     var flexUsed = getFlexUsed(myRosterCounts, limits);
     var skaterFlexUsed = getSkaterFlexUsed(myRosterCounts, limits);
 
@@ -269,7 +274,7 @@
       var mult = 1.0;
       if (count < limit) {
         mult = 1.0;
-      } else if (flexTotal > 0) {
+      } else if (hasFlex) {
         if (p !== 'G' && flexUsed < flexTotal && skaterFlexUsed < (limits.UTIL || 0)) mult = 1.0;
         else if (flexUsed < flexTotal) mult = BENCH_VALUE;
         else mult = 0.35;
@@ -404,13 +409,13 @@
   function computeDraftPhase(options) {
     options = options || {};
     var currentPick = options.currentPick || 1;
-    var slot = options.slot || 8;
-    var teams = options.teams || 8;
+    var slot = options.slot || DEFAULT_SLOT;
+    var teams = options.teams || DEFAULT_TEAMS;
     var mineSet = options.mine || {};
-    var rosterLimits = options.rosterLimits || { C: 3, F: 5, D: 4, G: 2 };
+    var rosterLimits = options.rosterLimits || DEFAULT_ROSTER_LIMITS;
 
     // Total picks are known when the roster size is (starters + flex pool)
-    var rosterSize = rosterLimits.FLEX
+    var rosterSize = isNumericLimit(rosterLimits.FLEX)
       ? (rosterLimits.C || 0) + (rosterLimits.F || 0) + (rosterLimits.D || 0) + (rosterLimits.G || 0) + rosterLimits.FLEX
       : 0;
     var totalPicks = rosterSize * teams;
@@ -779,10 +784,16 @@
     var currentPick = options.currentPick || 1, stdDev = options.stdDev || 7.0;
     var draftedSet = options.drafted || {}, mineSet = options.mine || {};
     var rosterCounts = options.rosterCounts || { C: 0, F: 0, D: 0, G: 0, total: 0 };
-    var rosterLimits = options.rosterLimits || { C: 2, F: 6, D: 6, G: 2, UTIL: 1, FLEX: 6 };
+    var rosterLimits = options.rosterLimits || DEFAULT_ROSTER_LIMITS;
 
     // Phase
-    var phase = computeDraftPhase(options);
+    var phase = computeDraftPhase({
+      currentPick: options.currentPick,
+      slot: options.slot,
+      teams: options.teams,
+      mine: options.mine,
+      rosterLimits: rosterLimits
+    });
 
     // Raw available
     var rawAvailable = [];
@@ -843,10 +854,10 @@
 
     // Back-to-back: on the clock and the next pick is mine too, so plan both as one
     var pair = null;
-    if (phase.onTheClock && isMyTurn(currentPick + 1, options.slot || 8, options.teams || 8) &&
+    if (phase.onTheClock && isMyTurn(currentPick + 1, options.slot || DEFAULT_SLOT, options.teams || DEFAULT_TEAMS) &&
         (!phase.totalPicks || currentPick + 1 <= phase.totalPicks) &&
         (!phase.rosterSize || phase.myPickCount + 2 <= phase.rosterSize)) {
-      var pairNextTurn = getNextSnakePick(currentPick + 1, options.slot || 8, options.teams || 8);
+      var pairNextTurn = getNextSnakePick(currentPick + 1, options.slot || DEFAULT_SLOT, options.teams || DEFAULT_TEAMS);
       var hasNextAfterPair = (!phase.totalPicks || pairNextTurn <= phase.totalPicks) &&
         (!phase.rosterSize || phase.myPickCount + 2 < phase.rosterSize);
       pair = planBackToBack(availableRows, rosterCounts, rosterLimits, {
@@ -1199,7 +1210,7 @@
   // Option normalization for gradeDraft.
   function normalizeGradeDraftOptions(options) {
     options = options || {};
-    var rosterLimits = options.rosterLimits || { C: 3, F: 5, D: 4, G: 2 };
+    var rosterLimits = options.rosterLimits || DEFAULT_ROSTER_LIMITS;
     return { rosterLimits: rosterLimits };
   }
 
@@ -1460,8 +1471,8 @@
   // Config normalization for runMonteCarlo (pure; no RNG consumed here).
   // Table of integer fields: { default, min } applied after parseInt (NaN/0 -> default).
   var MC_INT_FIELDS = {
-    teams: { def: 8, min: -Infinity },
-    slot: { def: 1, min: -Infinity },
+    teams: { def: DEFAULT_TEAMS, min: -Infinity },
+    slot: { def: DEFAULT_SLOT, min: -Infinity },
     rounds: { def: 10, min: -Infinity },
     simulations: { def: 500, min: 1 },
     currentPick: { def: 1, min: -Infinity }
@@ -1803,7 +1814,7 @@
    */
   function getRosterCounts(pickHistory, limits) {
     var counts = { C: 0, F: 0, D: 0, G: 0, total: 0 };
-    limits = limits || { C: 3, F: 5, D: 4, G: 2 };
+    limits = limits || DEFAULT_ROSTER_LIMITS;
     (pickHistory || []).forEach(function (item) {
       if (item.isMine) tallyPlayer(counts, item.pos || [], limits);
     });
