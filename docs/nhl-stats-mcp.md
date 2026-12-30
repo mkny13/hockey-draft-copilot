@@ -58,7 +58,9 @@ player), so it is fetched only when `include_xg: true`. The league-wide `all_tea
 ### 3.2 NHL stats REST API (official counting stats, no key)
 
 Base `https://api.nhle.com/stats/rest/en/`. Query
-`?limit=-1&cayenneExp=seasonId=20252026%20and%20gameTypeId=2`. Response `{ data: [...], total }`.
+`?isAggregate=false&isGame=false&sort=[{"property":"playerId","direction":"ASC"}]&start=<start>&limit=100&cayenneExp=gameTypeId=2 and seasonId<=20252026 and seasonId>=20252026`
+(URL-encoded `sort` and `cayenneExp`, `team/summary` sorts on `teamId`, exact `cayenneExp` term order).
+Paginated with `start` in 100-row batches until `total` is reached. Response `{ data: [...], total }`.
 
 Reports used: `goalie/summary`, `skater/summary`, `skater/realtime` (hits, blocked shots),
 `skater/timeonice` (PP/SH/EV time per game, seconds), `team/summary` (no abbreviation; joined to

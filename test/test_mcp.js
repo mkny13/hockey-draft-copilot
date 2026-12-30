@@ -164,7 +164,7 @@ process.exitCode = 1;
     assert(calls.every((c) => c.ttl === Infinity), 'past season ttl is Infinity');
     const { deps: d3, calls: c3 } = makeDeps();
     await tools.goalie_stats({}, d3);
-    assert(c3.every((c) => /seasonSummary\/2026|seasonId=20262027/.test(c.url)), 'default season is current (Oct => this year)');
+    assert(c3.every((c) => /seasonSummary\/2026|seasonId%3C%3D20262027/.test(c.url)), 'default season is current (Oct => this year)');
     assert(c3.every((c) => c.ttl !== Infinity));
   }
 
@@ -745,6 +745,56 @@ process.exitCode = 1;
     await src.standings(deps, { season: 2025 });
     assert.strictEqual(n, before, 'post-season final standings are not refetched');
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- #280: nhlStatsUrl format and nhlStats pagination ----
+  {
+    const src = require(path.join(root, 'mcp/lib/sources'));
+    const skaterSort = encodeURIComponent(JSON.stringify([{ property: 'playerId', direction: 'ASC' }]));
+    const teamSort = encodeURIComponent(JSON.stringify([{ property: 'teamId', direction: 'ASC' }]));
+    const exp = encodeURIComponent('gameTypeId=2 and seasonId<=20252026 and seasonId>=20252026');
+
+    assert.strictEqual(
+      src.nhlStatsUrl('skater/summary', 2025),
+      `https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=false&isGame=false&sort=${skaterSort}&start=0&limit=100&cayenneExp=${exp}`
+    );
+    assert.strictEqual(
+      src.nhlStatsUrl('skater/summary', 2025, 100),
+      `https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=false&isGame=false&sort=${skaterSort}&start=100&limit=100&cayenneExp=${exp}`
+    );
+    assert.strictEqual(
+      src.nhlStatsUrl('team/summary', 2025),
+      `https://api.nhle.com/stats/rest/en/team/summary?isAggregate=false&isGame=false&sort=${teamSort}&start=0&limit=100&cayenneExp=${exp}`
+    );
+
+    const allRows = Array.from({ length: 250 }, (_, i) => ({ playerId: i + 1 }));
+    const seenUrls = [];
+    const pageMeta = {
+      0: { fetchedAt: 2000, stale: false },
+      100: { fetchedAt: 1000, stale: true },
+      200: { fetchedAt: 3000, stale: false },
+    };
+    const pagedDeps = {
+      now: () => 5000,
+      fetchJson: async (url) => {
+        seenUrls.push(url);
+        const start = Number(new URL(url).searchParams.get('start'));
+        const meta = pageMeta[start];
+        return {
+          data: { data: allRows.slice(start, start + 100), total: allRows.length },
+          fetchedAt: meta.fetchedAt,
+          stale: meta.stale,
+        };
+      },
+    };
+    const res = await src.nhlStats(pagedDeps, 'skater/summary', 2025);
+    assert.strictEqual(seenUrls.length, 3);
+    assert.deepStrictEqual(seenUrls.map((u) => new URL(u).searchParams.get('start')), ['0', '100', '200']);
+    assert.strictEqual(res.rows.length, 250);
+    assert.strictEqual(res.rows[0].playerId, 1);
+    assert.strictEqual(res.rows[249].playerId, 250);
+    assert.strictEqual(res.fetchedAt, 1000, 'preserves oldest fetchedAt across pages');
+    assert.strictEqual(res.stale, true, 'marks stale if any page is stale');
   }
 
   console.log('test_mcp.js: all tests passed');
