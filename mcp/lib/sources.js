@@ -59,7 +59,13 @@ async function csvRows(deps, url, cache) {
 // URL builders (shared with scripts/check_upstream_shapes.js and the fixture manifest).
 const mpSeasonUrl = (season, file) => `${MP_BASE}/seasonSummary/${season}/regular/${file}.csv`;
 const mpGameByGameUrl = (playerId, kind) => `${MP_BASE}/careers/gameByGame/regular/${kind}/${playerId}.csv`;
-const nhlStatsUrl = (report, season) => `${NHL_STATS}/${report}?limit=-1&cayenneExp=seasonId=${seasonId(season)}%20and%20gameTypeId=2`;
+const nhlStatsUrl = (report, season, start = 0) => {
+  const sid = seasonId(season);
+  const sortProp = report === 'team/summary' ? 'teamId' : 'playerId';
+  const sort = encodeURIComponent(JSON.stringify([{ property: sortProp, direction: 'ASC' }]));
+  const exp = encodeURIComponent(`gameTypeId=2 and seasonId<=${sid} and seasonId>=${sid}`);
+  return `${NHL_STATS}/${report}?isAggregate=false&isGame=false&sort=${sort}&start=${start}&limit=100&cayenneExp=${exp}`;
+};
 const webUrl = (pathPart) => `${NHL_WEB}/${pathPart}`;
 
 function moneypuck(deps, season, file) {
@@ -71,9 +77,23 @@ function moneypuckGameByGame(deps, playerId, kind) {
 }
 
 async function nhlStats(deps, report, season) {
-  const url = nhlStatsUrl(report, season);
-  const r = await deps.fetchJson(url, ttlFor(season, NHL_TTL, deps));
-  return { rows: (r.data && r.data.data) || [], fetchedAt: r.fetchedAt, stale: r.stale };
+  const cache = ttlFor(season, NHL_TTL, deps);
+  const rows = [];
+  let start = 0;
+  let fetchedAt = null;
+  let stale = false;
+  for (;;) {
+    const r = await deps.fetchJson(nhlStatsUrl(report, season, start), cache);
+    if (r.fetchedAt != null && (fetchedAt == null || r.fetchedAt < fetchedAt)) fetchedAt = r.fetchedAt;
+    if (r.stale) stale = true;
+    const pageRows = (r.data && r.data.data) || [];
+    if (pageRows.length === 0) break;
+    rows.push(...pageRows);
+    const total = r.data && typeof r.data.total === 'number' ? r.data.total : pageRows.length;
+    start += pageRows.length;
+    if (rows.length >= total) break;
+  }
+  return { rows, fetchedAt, stale };
 }
 
 async function webJson(deps, pathPart, cache) {
