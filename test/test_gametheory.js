@@ -503,7 +503,7 @@ const goldenClock = GT.evaluateBoard(goldenBoard, {
 assert.strictEqual(goldenClock.liveProtocol.headline, '🎯 GAME THEORY PICK: Draft Macklin Celebrini (C)');
 assert.strictEqual(
   goldenClock.liveProtocol.subtext,
-  'Macklin Celebrini (C): Locks in dominant overall board value (265.1 VORP). Miss him now and he will not survive to Turn #12.'
+  'Macklin Celebrini (C): Locks in dominant overall board value (265.1 VORP). Unlikely to be there by Turn #12 (12% survival).'
 );
 assert.strictEqual(goldenClock.liveProtocol.alertType, 'turn');
 assert.strictEqual(goldenClock.liveProtocol.step, 3);
@@ -825,7 +825,7 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert.strictEqual(solo.tradeoffs.Solo.netGain, 0);
   assert.strictEqual(solo.tradeoffs.Solo.vsPlayer, '');
   assert.strictEqual(solo.tradeoffs.Solo.badgeText, '🏆 TOP VALUE (VORP 5.0)');
-  assert.strictEqual(solo.tradeoffs.Solo.advice, 'Solo (C): Locks in dominant overall board value (5.0 VORP). Miss him now and he will not survive to Turn #5.');
+  assert.strictEqual(solo.tradeoffs.Solo.advice, 'Solo (C): Locks in dominant overall board value (5.0 VORP). Toss-up to survive to Turn #5 (50% survival).');
 
   // evaluatePlayerRow (via evaluateBoard): negative VORP is never raised, ADP delta and defaults
   const board = GT.evaluateBoard([
@@ -1107,6 +1107,44 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
   assert.strictEqual(defaultPhase.onTheClock, true, 'Default slot 8 is on the clock at pick 8');
   assert.strictEqual(defaultPhase.targetTurn, 9, 'Default slot 8 next pick after pick 8 is pick 9');
   console.log('✓ Default slot is 8 when omitted');
+}
+
+// topPlayerBadge reflects survivalProb across all three bands (< 0.35, 0.35..0.75, > 0.75) (#302)
+{
+  const makeTop = (survivalProb) => ({
+    name: 'TopStar',
+    adjVorp: 120.0,
+    survivalProb,
+    dropoff: 15.0,
+    posLabel: 'C',
+    pos: ['C'],
+    action: 'NOW OR NEVER'
+  });
+
+  const low = GT.computeTargetTradeoffs([makeTop(0.18)], 24, 7);
+  assert.strictEqual(
+    low.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Unlikely to be there by Turn #24 (18% survival).'
+  );
+
+  const midLowBound = GT.computeTargetTradeoffs([makeTop(0.35)], 24, 7);
+  assert.strictEqual(
+    midLowBound.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Toss-up to survive to Turn #24 (35% survival).'
+  );
+
+  const midHighBound = GT.computeTargetTradeoffs([makeTop(0.75)], 24, 7);
+  assert.strictEqual(
+    midHighBound.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Toss-up to survive to Turn #24 (75% survival).'
+  );
+
+  const high = GT.computeTargetTradeoffs([makeTop(0.99)], 49, 7);
+  assert.strictEqual(
+    high.tradeoffs.TopStar.advice,
+    'TopStar (C): Locks in dominant overall board value (120.0 VORP). Likely still there at Turn #49 (99% survival).'
+  );
+  console.log('✓ topPlayerBadge reflects survivalProb across all three bands');
 }
 
 console.log('ALL GAMETHEORY TESTS PASSED!');
