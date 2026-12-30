@@ -1455,7 +1455,7 @@
     var seed = (cfg.seed !== undefined) ? cfg.seed : options.seed;
     var rng = (seed !== undefined && seed !== null) ? mulberry32(seed) : Math.random;
     return {
-      teams: clampMcInt("teams", cfg.teams || draftOrder),
+      teams: clampMcInt("teams", cfg.teams || options.teams || draftOrder),
       slot: clampMcInt("slot", cfg.slot || options.slot),
       rounds: clampMcInt("rounds", rounds),
       simulations: clampMcInt("simulations", simulations),
