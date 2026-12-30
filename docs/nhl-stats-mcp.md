@@ -109,14 +109,14 @@ Every tool returns one MCP text block of JSON:
 the data used. `stale: true` means an upstream fetch failed and an expired cache entry was used.
 
 Common inputs for list tools: `season`, `situation` (`all|5on5|4on5|5on4|other`, default `all`),
-`team` (aliases accepted), `position`, `min_gp` (default 1), `sort`, `order` (`desc` default),
+`team` (aliases accepted), `position`, `min_gp` (default 1), `sort`, `order` (`desc` default; `asc` for `schedule`),
 `limit` (default 25, max 200).
 
 **Field selection.** `fields: string[]` picks the columns to return. A name resolves to a
 computed field first, then (bare name) a MoneyPuck column, then an NHL column. Prefix `mp.` or
 `nhl.` to force a source (goalie `goals` means goals against in MoneyPuck but goals scored in the
 NHL data). An unknown name yields a warning, not an error. Without `fields`, a default set of
-source columns plus the computed ones is returned. `sort` accepts any numeric column, returned
+source columns plus the computed ones is returned. `sort` accepts any numeric or text column, returned
 or not.
 
 - **`goalie_stats`**: MoneyPuck goalies joined to NHL `goalie/summary` on `playerId`. Computed:
@@ -137,9 +137,9 @@ or not.
 - **`player_lookup`**: free-text name search over NHL season data. Scores 1.0 exact normalized
   name, 0.8 nickname, 0.6 last name, 0.4 substring. A tie at the top score returns the
   candidates with a warning instead of guessing.
-- **`schedule`**: games by `date` and/or `team` (NHL web schedule). With only a date, the whole
-  league that day. With a team, the club's season schedule (filtered by `date` if given).
-- **`standings`**: `date` or `season` (default now); filter by `team`; default sort `points`.
+- **`schedule`**: games by `date` (default today in `America/New_York` when no `team` is given) and/or `team` (NHL web schedule). With only a date, the whole
+  league that day. With a team, the club's regular-season schedule (`gameType === 2`, filtered by `date` if given, or from today in `America/New_York` for the current season unless `order: "desc"` is set). Default sort `startTimeUTC asc`.
+- **`standings`**: `date` (`YYYY-MM-DD`, derives `season` when omitted) or `season` (default now); filter by `team`; default sort `points`.
 
 ## 6. Caching
 

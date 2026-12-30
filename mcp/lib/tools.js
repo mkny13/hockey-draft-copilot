@@ -113,7 +113,7 @@ function shapeRows(rows, { fields, defaults, idFields = ID_FIELDS }, warnings) {
   });
 }
 
-// Sorts on any numeric column (returned or not). Unknown sort column warns and falls back.
+// Sorts on any numeric or text column (returned or not). Unknown sort column warns and falls back.
 function sortRows(rows, sort, order, fallback, warnings) {
   let key = sort || fallback;
   if (sort && !hasField(rows, sort)) {
@@ -123,14 +123,16 @@ function sortRows(rows, sort, order, fallback, warnings) {
   const dir = order === 'asc' ? 1 : -1;
   const val = (r) => {
     const v = lookupField(r, key);
-    return typeof v === 'number' ? v : null;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+    return typeof v === 'string' ? v : null;
   };
   return rows.slice().sort((a, b) => {
     const x = val(a), y = val(b);
     if (x == null && y == null) return 0;
     if (x == null) return 1;
     if (y == null) return -1;
-    return dir * (x - y);
+    if (typeof x === 'number' && typeof y === 'number') return dir * (x - y);
+    return dir * String(x).localeCompare(String(y));
   });
 }
 
@@ -405,31 +407,44 @@ function gameRow(g, date) {
   };
 }
 
+function parseDateAndSeason(dateArg, seasonArg, deps) {
+  const date = dateArg || null;
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('date must be YYYY-MM-DD');
+  const dateSeason = date && seasonArg == null
+    ? Number(date.slice(0, 4)) - (Number(date.slice(5, 7)) >= 9 ? 0 : 1)
+    : null;
+  const season = S.resolveSeason(seasonArg != null ? seasonArg : dateSeason, deps);
+  return { date, season };
+}
+
 async function schedule(args = {}, deps) {
   const t = track(deps);
   const warnings = [];
   const team = N.normalizeTeam(args.team);
   if (team && !/^[A-Z]{2,3}$/.test(team)) throw new Error('team must be a 2-3 letter NHL abbreviation');
-  const date = args.date || null;
-  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('date must be YYYY-MM-DD');
-  const dateSeason = date && args.season == null ? Number(date.slice(0, 4)) - (Number(date.slice(5, 7)) >= 9 ? 0 : 1) : null;
-  const season = S.resolveSeason(args.season != null ? args.season : dateSeason, deps);
+  const rawDate = args.date || (!team ? S.nyDate(deps.now) : null);
+  const { date, season } = parseDateAndSeason(rawDate, args.season, deps);
   let rows = [];
   if (team) {
     const r = await S.clubSchedule(t.deps, team, season);
-    rows = (r.data.games || []).map((g) => gameRow(g, null));
-    if (date) rows = rows.filter((x) => x.nhl.gameDate === date);
+    rows = (r.data.games || [])
+      .filter((g) => g.gameType === 2)
+      .map((g) => gameRow(g, null));
+    if (date) {
+      rows = rows.filter((x) => x.nhl.gameDate === date);
+    } else if (season === S.currentSeason(deps.now) && args.order !== 'desc') {
+      const today = S.nyDate(deps.now);
+      rows = rows.filter((x) => x.nhl.gameDate >= today);
+    }
   } else {
-    const d = date || new Date(deps.now()).toISOString().slice(0, 10);
-    const r = await S.schedule(t.deps, d);
+    const r = await S.schedule(t.deps, date);
     for (const day of r.data.gameWeek || []) {
-      if (day.date !== d) continue;
+      if (day.date !== date) continue;
       for (const g of day.games || []) rows.push(gameRow(g, day.date));
     }
   }
   const total = rows.length;
   rows = sortRows(rows, args.sort, args.order || 'asc', 'startTimeUTC', warnings);
-  if (!args.sort) rows.sort((a, b) => String(a.nhl.startTimeUTC).localeCompare(String(b.nhl.startTimeUTC)));
   const games = shapeRows(rows.slice(0, clampLimit(args.limit)), {
     fields: args.fields,
     defaults: ['gameDate', 'startTimeUTC', 'gameState', 'gameType', 'away', 'home', 'awayScore', 'homeScore'],
@@ -448,15 +463,15 @@ const STANDINGS_DEFAULTS = [
 async function standings(args = {}, deps) {
   const t = track(deps);
   const warnings = [];
-  const season = S.resolveSeason(args.season, deps);
+  const { date, season } = parseDateAndSeason(args.date, args.season, deps);
   const team = N.normalizeTeam(args.team);
-  const list = await loadStandings(t.deps, season, args.date);
+  const list = await loadStandings(t.deps, season, date);
   let rows = list
     .filter((s) => !team || N.normalizeTeam(s.teamAbbrev) === team)
     .map((s) => ({ mp: {}, nhl: s, computed: {} }));
   rows = sortRows(rows, args.sort, args.order, 'points', warnings);
   const out = shapeRows(rows.slice(0, clampLimit(args.limit == null ? 32 : args.limit)), { fields: args.fields, defaults: STANDINGS_DEFAULTS, idFields: [] }, warnings);
-  return envelope(t, season, warnings, { date: args.date || null, count: rows.length, standings: out });
+  return envelope(t, season, warnings, { date, count: rows.length, standings: out });
 }
 
 module.exports = {

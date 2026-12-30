@@ -16,7 +16,7 @@ Run these from the main checkout. A worktree's copy is not what Claude Code laun
 ## Tools
 
 All list tools accept `season` (start year, default current), `team`, `min_gp`, `sort` (any
-numeric column), `order`, `limit` (default 25, max 200) and `fields` (source column names to
+numeric or text column), `order` (`desc` default, `asc` for `schedule`), `limit` (default 25, max 200) and `fields` (source column names to
 return; unknown names produce a warning). Prefix a field with `mp.` or `nhl.` to force a source.
 
 | Tool | What it returns | Example prompt |
@@ -26,8 +26,8 @@ return; unknown names produce a warning). Prefix a field with `mp.` or `nhl.` to
 | `team_stats` | MoneyPuck teams + NHL summary, with `xgf60`, `xga60`, `xgf_pct` | "Rank teams by 5on5 xGF% this season." |
 | `player_game_log` | NHL game log; `include_xg: true` adds MoneyPuck per-game `ixg`/`hits`/`blocks` or `xga`/`gsax` | "McDavid's last 10 games with ixG." |
 | `player_lookup` | Name search (accents, nicknames, last name) returning `playerId` | "Look up Stützle." |
-| `schedule` | Games by `date` and/or `team` | "Who plays tonight?" |
-| `standings` | Standings now, or by `date`/`season` | "Final 2023-24 standings." |
+| `schedule` | Games by `date` (default today in `America/New_York`) and/or `team` (regular season, from today unless `date` or `order: "desc"` is given); default `asc` | "Who plays tonight?" |
+| `standings` | Standings now, or by `date` (`YYYY-MM-DD`, derives `season` when omitted)/`season` | "Final 2023-24 standings." |
 
 Every response is one JSON block: `{ season, asOf, source, stale?, warnings?, ... }`.
 

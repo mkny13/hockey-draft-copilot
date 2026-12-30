@@ -13,8 +13,8 @@ const season = z.number().int().optional().describe('Start year of the season (2
 const situation = z.enum(['all', '5on5', '4on5', '5on4', 'other']).optional().describe('Game situation (default all)');
 const team = z.string().optional().describe('Team abbreviation, e.g. EDM (aliases like TB accepted)');
 const fields = z.array(z.string()).optional().describe('Source column names to return (MoneyPuck or NHL names, computed fields like gsax). Prefix mp. or nhl. to force a source. Default: a sensible set.');
-const sort = z.string().optional().describe('Any numeric column to sort by (returned or not)');
-const order = z.enum(['asc', 'desc']).optional().describe('Sort order (default desc)');
+const sort = z.string().optional().describe('Any numeric or text column to sort by (returned or not)');
+const order = z.enum(['asc', 'desc']).optional().describe('Sort order (default desc; asc for schedule)');
 const limit = z.number().int().optional().describe('Rows to return (default 25; 32 for team_stats and standings; max 200)');
 const minGp = z.number().int().optional().describe('Minimum games played (default 1)');
 
@@ -29,10 +29,10 @@ const SPECS = {
     { player: z.union([z.string(), z.number()]).describe('NHL playerId or a name'), season, last_n: z.number().int().optional().describe('Most recent games (default 10)'), include_xg: z.boolean().optional(), fields }],
   player_lookup: ['Find NHL players by name (accent-insensitive, nicknames, last name). Returns playerId, team, position.',
     { query: z.string(), team, season, limit: z.number().int().optional() }],
-  schedule: ['NHL schedule: games on a date, for a team, or both.',
-    { date: z.string().optional().describe('YYYY-MM-DD (default today when no team given)'), team, season, sort, order, limit, fields }],
-  standings: ['NHL standings now, or as of a date or season.',
-    { date: z.string().optional().describe('YYYY-MM-DD'), season, team, sort, order, limit, fields }],
+  schedule: ['NHL schedule: games on a date (default today in America/New_York), regular-season games for a team (from today forward in current season unless date or order=desc is given), or both. Default sort: startTimeUTC asc.',
+    { date: z.string().optional().describe('YYYY-MM-DD (default today in America/New_York when no team given)'), team, season, sort, order, limit, fields }],
+  standings: ['NHL standings now, or as of a date (YYYY-MM-DD; derives season when omitted) or season.',
+    { date: z.string().optional().describe('YYYY-MM-DD (derives season when omitted)'), season, team, sort, order, limit, fields }],
 };
 
 async function main() {
