@@ -444,12 +444,17 @@
     };
   }
 
+  function fillsMustFill(posArray, mustFill) {
+    if (!mustFill) return true;
+    var pos = posArray || [];
+    return pos.some(function (g) { return mustFill.indexOf(g) !== -1; }) ||
+      (pos.indexOf('C') !== -1 && mustFill.indexOf('F') !== -1);
+  }
+
   // Only players who fill an open starter slot still matter when must-fill slots remain.
   function applyMustFillCap(mult, posArray, mustFill) {
     if (!mustFill) return mult;
-    var fillsOpen = posArray.some(function (g) { return mustFill.indexOf(g) !== -1; }) ||
-      (posArray.indexOf('C') !== -1 && mustFill.indexOf('F') !== -1);
-    return fillsOpen ? mult : Math.min(mult, 0.05);
+    return fillsMustFill(posArray, mustFill) ? mult : Math.min(mult, 0.05);
   }
 
   // Dynamic cliff if available, else static dropoff.
@@ -550,12 +555,34 @@
     var stdDev = ctx.stdDev || 7.0;
     var nextTurn = ctx.nextTurn;
     var skaterRepl = ctx.skaterRepl;
-    // Same exclusions as the shortlist: bench-only and zero-value players stay out while anyone useful remains
-    var useful = availableRows.filter(function (p) { return !p.isDiminished && p.adjVorp > 0; });
-    var source = useful.length >= 2 ? useful : availableRows;
-    var candidates = source.slice().sort(function (a, b) {
+    var mustFill = getMustFillGroups(rosterCounts, rosterLimits);
+    var baseRows = availableRows;
+    if (mustFill) {
+      var matching = availableRows.filter(function (p) { return fillsMustFill(p.pos, mustFill); });
+      if (matching.length) baseRows = matching;
+    }
+    // Same exclusions as the shortlist: bench-only and zero-value players stay out while anyone useful remains,
+    // except under must-fill where negative-VORP players at open starter slots must remain eligible.
+    var useful = baseRows.filter(function (p) {
+      return !p.isDiminished && (mustFill || p.adjVorp > 0);
+    });
+    var source = useful.length >= 2 ? useful : baseRows;
+    var sortedSource = source.slice().sort(function (a, b) {
       return (b.urgencyScore - a.urgencyScore) || (a.name < b.name ? -1 : (a.name > b.name ? 1 : 0));
-    }).slice(0, 16);
+    });
+    var candidates = sortedSource.slice(0, 16);
+    if (mustFill) {
+      mustFill.forEach(function (g) {
+        var added = 0;
+        for (var k = 0; k < sortedSource.length && added < 4; k++) {
+          var p = sortedSource[k];
+          if (fillsMustFill(p.pos, [g])) {
+            if (candidates.indexOf(p) === -1) candidates.push(p);
+            added++;
+          }
+        }
+      });
+    }
     if (candidates.length < 2) return null;
     var pool = nextTurn ? availableRows.slice().sort(function (a, b) {
       return b.rawVorp - a.rawVorp;
@@ -600,13 +627,28 @@
       return left.length ? expected + mass * left[left.length - 1].v : expected;
     }
 
+    function hasAvailableMatch(first, mf) {
+      for (var k = 0; k < availableRows.length; k++) {
+        if (availableRows[k] !== first && fillsMustFill(availableRows[k].pos, mf)) return true;
+      }
+      return false;
+    }
+    function canPair(first, second) {
+      var mfAfter = getMustFillGroups(counted([first]), rosterLimits);
+      if (!mfAfter || fillsMustFill(second.pos, mfAfter)) return true;
+      return !hasAvailableMatch(first, mfAfter);
+    }
+
     var plans = [];
     for (var i = 0; i < candidates.length; i++) {
       for (var j = i + 1; j < candidates.length; j++) {
         var a = candidates[i];
         var b = candidates[j];
-        var aFirst = a.adjVorp + valueOf(b, counted([a]));
-        var bFirst = b.adjVorp + valueOf(a, counted([b]));
+        var abOk = canPair(a, b);
+        var baOk = canPair(b, a);
+        if (!abOk && !baOk) continue;
+        var aFirst = abOk ? (a.adjVorp + valueOf(b, counted([a]))) : -Infinity;
+        var bFirst = baOk ? (b.adjVorp + valueOf(a, counted([b]))) : -Infinity;
         plans.push({
           first: aFirst >= bFirst ? a : b,
           second: aFirst >= bFirst ? b : a,
@@ -614,6 +656,7 @@
         });
       }
     }
+    if (!plans.length) return null;
     // Stable sort keeps candidate (urgency) order among equal EVs
     plans.sort(function (x, y) { return y.ev - x.ev; });
     var best = plans[0];
@@ -819,8 +862,16 @@
       if (!evalRow.isDrafted) availableRows.push(evalRow);
     }
 
+    var decisionRows = availableRows;
+    if (evalCtx.mustFill) {
+      var mustFillRows = availableRows.filter(function (p) {
+        return fillsMustFill(p.pos, evalCtx.mustFill);
+      });
+      if (mustFillRows.length) decisionRows = mustFillRows;
+    }
+
     // Trade-offs
-    var gtData = computeTargetTradeoffs(availableRows, phase.targetTurn, stdDev);
+    var gtData = computeTargetTradeoffs(decisionRows, phase.targetTurn, stdDev);
     for (var g = 0; g < availableRows.length; g++) {
       var avRow = availableRows[g];
       avRow.gtTradeoff = (gtData && gtData.tradeoffs) ? gtData.tradeoffs[avRow.name] : null;
@@ -835,7 +886,7 @@
     }).sort(function (a, b) { return b.adjVorp - a.adjVorp; });
 
     // Shortlist
-    var ranked = rankShortlist(availableRows, phase.noNextTurn);
+    var ranked = rankShortlist(decisionRows, phase.noNextTurn);
     var shortlist = ranked.slice(0, 8);
     if (phase.rosterComplete) {
       shortlist = []; redAlerts = []; waitSafePlayers = [];
@@ -849,7 +900,7 @@
       var pairNextTurn = getNextSnakePick(currentPick + 1, options.slot || 8, options.teams || 8);
       var hasNextAfterPair = (!phase.totalPicks || pairNextTurn <= phase.totalPicks) &&
         (!phase.rosterSize || phase.myPickCount + 2 < phase.rosterSize);
-      pair = planBackToBack(availableRows, rosterCounts, rosterLimits, {
+      pair = planBackToBack(decisionRows, rosterCounts, rosterLimits, {
         stdDev: stdDev, skaterRepl: skaterRepl,
         nextTurn: hasNextAfterPair ? pairNextTurn : null,
         calibration: calibration,
@@ -877,7 +928,7 @@
       allRows: evaluatedRows, availableRows: availableRows,
       shortlist: shortlist, redAlerts: redAlerts,
       waitSafePlayers: waitSafePlayers.slice(0, 5), liveProtocol: liveProtocol,
-      topMatchup: getTopMatchup(availableRows, phase.targetTurn, stdDev),
+      topMatchup: getTopMatchup(decisionRows, phase.targetTurn, stdDev),
       onTheClock: phase.onTheClock,
       targetTurn: phase.rosterComplete ? null : phase.targetTurn,
       currentPick: currentPick, picksUntilTurn: phase.picksUntilTurn,
