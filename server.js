@@ -9,9 +9,9 @@ const PORT = process.env.PORT || 3333;
 const HOST = process.env.HOST || '127.0.0.1';
 const STATE_FILE = process.env.DRAFT_STATE_FILE || path.join(__dirname, 'draft_state.json');
 const WS_PING_MS = parseInt(process.env.WS_PING_MS, 10) || 30000;
-// A gitignored draft_data.local.json (your own board) takes precedence over the committed sample board
+// A gitignored draft_data.local.json (your own board) takes precedence over the committed sample board unless DRAFT_DATA_FILE is set
 const LOCAL_DATA_FILE = path.join(__dirname, 'draft_data.local.json');
-const DATA_FILE = fs.existsSync(LOCAL_DATA_FILE) ? LOCAL_DATA_FILE : path.join(__dirname, 'draft_data.json');
+const DATA_FILE = process.env.DRAFT_DATA_FILE || (fs.existsSync(LOCAL_DATA_FILE) ? LOCAL_DATA_FILE : path.join(__dirname, 'draft_data.json'));
 
 // Post-draft report grader (shared engine with the browser)
 const GameTheory = require('./public/js/gametheory.js');
