@@ -2,7 +2,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const repoRoot = path.resolve(__dirname, '..');
 const runner = require(path.join(repoRoot, 'scripts', 'run_tests.js'));
@@ -36,9 +36,62 @@ function asyncExitGuardProblem(source) {
   return null;
 }
 
+// --- process cleanup helpers ---
+const pidFiles = [];
+const readPid = (file) => parseInt(fs.readFileSync(file, 'utf8'), 10);
+const isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    if (err.code === 'ESRCH') return false;
+    throw err;
+  }
+};
+async function assertDead(pidFile, message) {
+  const pid = readPid(pidFile);
+  const t = Date.now();
+  while (isAlive(pid) && Date.now() - t < 1000) await new Promise((r) => setTimeout(r, 20));
+  assert(!isAlive(pid), `${message} (pid ${pid} still alive)`);
+}
+// Source for a fixture that starts a long-lived (but self-expiring) child and records its pid.
+const spawnerSource = (pidFile, { stdio = 'ignore', detached = false, hang = false } = {}) => {
+  pidFiles.push(pidFile);
+  return [
+    `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], ${JSON.stringify({ stdio, detached })});`,
+    `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid));`,
+    `c.unref();`,
+    hang ? `setTimeout(() => {}, 15000);` : '',
+    '',
+  ].join('\n');
+};
+// Runs the runner CLI on one fixture without blocking, with its own TMPDIR.
+function startCli(file, env) {
+  const startTime = Date.now();
+  const tmp = mkTmp('runner-cli-tmp-');
+  const child = spawn(process.execPath, [path.join(repoRoot, 'scripts', 'run_tests.js'), file], {
+    cwd: repoRoot,
+    env: { ...process.env, TMPDIR: tmp, TEST_BUDGET: 'off', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout.on('data', (d) => { output += d; });
+  child.stderr.on('data', (d) => { output += d; });
+  const done = new Promise((resolve) => {
+    child.on('close', (status) => resolve({ status, output, elapsedMs: Date.now() - startTime, tmp }));
+  });
+  return { child, done };
+}
+
 process.exitCode = 1;
 (async () => {
   try {
+    // A grandchild that escapes the process group (detached) and holds stdout must not keep
+    // the runner alive. Takes ~4s, so it runs alongside the tests below.
+    const escDir = mkTmp('runner-escape-');
+    const escFile = path.join(escDir, 'fix_escape.js');
+    fs.writeFileSync(escFile, spawnerSource(path.join(escDir, 'pid'), { stdio: 'inherit', detached: true, hang: true }));
+    const escaped = startCli(escFile, { TEST_TIMEOUT_MS: '1000' });
     // --- async exit-code guard ---
     const guarded = 'process.exitCode = 1;\n(async () => {\n  await x;\n  process.exitCode = 0;\n})().catch(f);\n';
     assert.strictEqual(asyncExitGuardProblem(guarded), null);
@@ -234,8 +287,52 @@ process.exitCode = 1;
       /git/
     );
 
-    console.log('✓ runner guards: leak, dirty, over-budget, missing-budget, allowlist, budget file, parallel execution');
+    // no process a test leaves in its group survives it, whether or not it holds stdout
+    for (const stdio of ['ignore', 'inherit']) {
+      const name = `fix_orphan_${stdio}.js`;
+      const file = path.join(fixDir, name);
+      const pidFile = path.join(fixDir, `orphan_${stdio}.pid`);
+      fs.writeFileSync(file, spawnerSource(pidFile, { stdio }));
+      const res = await quiet(() => runTests([file], { budget: { [name]: 5000 }, budgetOff: false, allowlist: {} }));
+      assert.strictEqual(res.results[0].outcome, 'pass', `${name} should pass`);
+      await assertDead(pidFile, `${name}: child of a passing test must be killed`);
+    }
+
+    // timeout with a grandchild inheriting stdout: exits near the limit and leaves nothing running
+    const timeoutHangFile = path.join(fixDir, 'fix_timeout_hang.js');
+    const hangPid = path.join(fixDir, 'hang.pid');
+    fs.writeFileSync(timeoutHangFile, spawnerSource(hangPid, { stdio: 'inherit', hang: true }));
+    const hungTimeout = await startCli(timeoutHangFile, { TEST_TIMEOUT_MS: '1000' }).done;
+    assert.notStrictEqual(hungTimeout.status, 0);
+    assert(/^timeout\s+fix_timeout_hang\.js/m.test(hungTimeout.output), `summary should show timeout:\n${hungTimeout.output}`);
+    assert(hungTimeout.elapsedMs < 6000, `runner should exit soon after the 1000ms limit, took ${hungTimeout.elapsedMs}ms`);
+    await assertDead(hangPid, 'grandchild of a timed-out test must be killed');
+
+    // Ctrl-C: SIGINT to the runner reaches the test's process group
+    const intFile = path.join(fixDir, 'fix_int.js');
+    const intPid = path.join(fixDir, 'int.pid');
+    fs.writeFileSync(intFile, spawnerSource(intPid, { stdio: 'inherit', hang: true }));
+    const interrupted = startCli(intFile, {});
+    const waitStart = Date.now();
+    while (!(fs.existsSync(intPid) && fs.readFileSync(intPid, 'utf8'))) {
+      assert(Date.now() - waitStart < 5000, 'fix_int.js never started');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    interrupted.child.kill('SIGINT');
+    const intRes = await interrupted.done;
+    assert.strictEqual(intRes.status, 130, `interrupted runner should exit 130:\n${intRes.output}`);
+    await assertDead(intPid, 'SIGINT must reach the test process group');
+    assert.deepStrictEqual(fs.readdirSync(intRes.tmp).filter((n) => n.startsWith('runner-')), [], 'interrupted runner must remove its temp dirs');
+
+    const esc = await escaped.done;
+    assert(/^timeout\s+fix_escape\.js/m.test(esc.output), `summary should show timeout:\n${esc.output}`);
+    assert(esc.elapsedMs < 8000, `an escaped pipe holder must not keep the runner alive, took ${esc.elapsedMs}ms`);
+
+    console.log('✓ runner guards: leak, dirty, over-budget, missing-budget, allowlist, budget file, parallel execution, process cleanup');
   } finally {
+    for (const f of pidFiles) {
+      try { process.kill(readPid(f), 'SIGKILL'); } catch (_) {}
+    }
     for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
   }
   process.exitCode = 0;
