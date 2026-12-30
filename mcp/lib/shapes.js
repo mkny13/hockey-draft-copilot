@@ -1,6 +1,11 @@
 // Structural "shape" of an upstream response, used to detect upstream drift.
 // Node built-ins only. CSV shape = header list. JSON shape = { path: types } with
 // arrays collapsed to `[]` (items merged) and leaf types as a sorted "a|b" string.
+const { parseCsv } = require('./csv');
+
+// CSV header list -> names of the columns with a non-empty value in at least one row.
+const filledColumns = new WeakMap();
+
 function typeName(v) {
   if (v === null) return 'null';
   if (Array.isArray(v)) return 'array';
@@ -17,7 +22,14 @@ function walk(v, p, acc) {
 function shapeOf(body, kind) {
   if (kind === 'csv') {
     const header = String(body).replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0];
-    return [...new Set(header.split(',').map((c) => c.trim().replace(/^"|"$/g, '')).filter(Boolean))];
+    const clean = (c) => c.trim().replace(/^"|"$/g, '');
+    const columns = [...new Set(header.split(',').map(clean).filter(Boolean))];
+    const filled = new Set();
+    for (const row of parseCsv(body)) {
+      for (const [k, v] of Object.entries(row)) if (v.trim() !== '') filled.add(clean(k));
+    }
+    filledColumns.set(columns, filled);
+    return columns;
   }
   const acc = {};
   walk(typeof body === 'string' ? JSON.parse(body) : body, '', acc);
@@ -33,13 +45,20 @@ const core = (s) => s.split('|').filter((x) => x !== 'null');
 function compareShapes(fixtureShape, liveShape) {
   if (Array.isArray(fixtureShape) || Array.isArray(liveShape)) {
     const f = new Set(fixtureShape), l = new Set(liveShape);
-    return { missing: fixtureShape.filter((c) => !l.has(c)), added: liveShape.filter((c) => !f.has(c)), typeChanged: [] };
+    const had = filledColumns.get(fixtureShape), has = filledColumns.get(liveShape);
+    const emptied = had && has ? fixtureShape.filter((c) => l.has(c) && had.has(c) && !has.has(c)) : [];
+    return {
+      missing: fixtureShape.filter((c) => !l.has(c)),
+      added: liveShape.filter((c) => !f.has(c)),
+      typeChanged: emptied.map((c) => ({ path: c, fixture: 'values', live: 'empty' })),
+    };
   }
   const missing = [], added = [], typeChanged = [];
   for (const k of Object.keys(fixtureShape)) {
     if (!(k in liveShape)) { missing.push(k); continue; }
     const ft = core(fixtureShape[k]), lt = core(liveShape[k]);
-    if (ft.length && lt.length && !ft.every((t) => lt.includes(t))) typeChanged.push({ path: k, fixture: fixtureShape[k], live: liveShape[k] });
+    // No live type left means the field had values and is now null in every row.
+    if (ft.length && !ft.every((t) => lt.includes(t))) typeChanged.push({ path: k, fixture: fixtureShape[k], live: liveShape[k] });
   }
   for (const k of Object.keys(liveShape)) if (!(k in fixtureShape)) added.push(k);
   return { missing, added, typeChanged };

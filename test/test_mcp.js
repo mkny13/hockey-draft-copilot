@@ -508,6 +508,51 @@ process.exitCode = 1;
     const mixed = async (url) => (url === mini[0].sourceUrl ? okFetch(mutateFirst)(url) : http403());
     assert.strictEqual((await check.run({ ...quiet, manifest: mini, fetchImpl: mixed })).code, 1, 'drift among reachable + others unreachable -> 1');
 
+    // HTTP status classification: a 4xx answer is drift, a block or outage is not (#281)
+    const statusFetch = (status) => async (url) => (url === mini[1].sourceUrl
+      ? { ok: false, status, text: async () => '' } : okFetch()(url));
+    for (const status of [400, 404]) {
+      const lines = [];
+      const r = await check.run({ ...quiet, log: (l) => lines.push(l), manifest: mini, fetchImpl: statusFetch(status) });
+      assert.strictEqual(r.code, 1, `HTTP ${status} -> 1`);
+      assert.strictEqual(r.results[1].status, 'drift');
+      assert(lines.some((l) => l.startsWith('DRIFT ') && l.includes(mini[1].file)));
+      assert(lines.includes(`  HTTP ${status}`), 'status printed');
+    }
+    for (const status of [403, 429, 500, 503]) {
+      const lines = [];
+      const r = await check.run({ ...quiet, log: (l) => lines.push(l), manifest: mini, fetchImpl: statusFetch(status) });
+      assert.strictEqual(r.code, 0, `HTTP ${status} -> 0`);
+      assert.strictEqual(r.results[1].status, 'unreachable');
+      assert(lines.some((l) => l.startsWith('::warning::') && l.includes(`HTTP ${status}`)));
+    }
+
+    // a column or field emptied in every live row is drift (#281)
+    const full = shapeOf('a,xGoals\n1,2\n3,4\n', 'csv');
+    d = compareShapes(full, shapeOf('a,xGoals\n1,\n3,\n', 'csv'));
+    assert.deepStrictEqual(d.typeChanged.map((x) => x.path), ['xGoals']);
+    assert(check.isDrift(d));
+    assert(check.isDrift(compareShapes(full, shapeOf('a,xGoals\n', 'csv'))), 'header only -> drift');
+    assert(!check.isDrift(compareShapes(full, shapeOf('a,xGoals\n1,\n3,4\n', 'csv'))), 'partly empty is fine');
+    assert(!check.isDrift(compareShapes(shapeOf('a,b\n1,\n', 'csv'), shapeOf('a,b\n1,\n', 'csv'))), 'empty in fixture too');
+    d = compareShapes(jA, shapeOf(JSON.stringify({ data: [{ id: 1, n: null }, { id: 2, n: null }], t: { u: true } }), 'json'));
+    assert.deepStrictEqual(d.typeChanged.map((x) => x.path), ['data[].n']);
+
+    const emptyColumn = (b) => b.trim().split(/\r?\n/).map((l, i) => (i ? l.replace(/^[^,]*/, '') : l)).join('\n');
+    const csvEntry = manifest.find((m) => m.file === 'mp_skaters.csv');
+    const jsonEntry = manifest.find((m) => m.file === 'nhl_skater_summary.json');
+    const nullField = (b) => {
+      const j = JSON.parse(b);
+      for (const row of j.data) row.goals = null;
+      return JSON.stringify(j);
+    };
+    for (const [entry, mutate] of [[csvEntry, emptyColumn], [jsonEntry, nullField]]) {
+      const r = await check.run({ ...quiet, manifest: [entry],
+        fetchImpl: async () => ({ ok: true, status: 200, text: async () => mutate(fx(entry.file)) }) });
+      assert.strictEqual(r.code, 1, `${entry.file} emptied -> 1`);
+      assert.strictEqual(r.results[0].status, 'drift');
+    }
+
     // workflow file
     const wf = fs.readFileSync(path.join(root, '.github/workflows/upstream-shapes.yml'), 'utf8');
     assert(/schedule:/.test(wf) && /workflow_dispatch/.test(wf) && /contents: read/.test(wf) && !/secrets\./.test(wf));
