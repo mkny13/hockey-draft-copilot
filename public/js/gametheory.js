@@ -745,6 +745,7 @@
     var picksUntilTurn = ctx.picksUntilTurn, rosterComplete = ctx.rosterComplete, draftComplete = ctx.draftComplete;
     var myPickCount = ctx.myPickCount, totalPicks = ctx.totalPicks;
     var pair = ctx.pair || null;
+    var noNextTurn = !!ctx.noNextTurn;
 
     var liveProtocol = {
       step: 1, alertType: "info", headline: "", subtext: "",
@@ -764,19 +765,19 @@
           (pair.nextTurn
             ? (". " + Math.max(0, pair.nextTurn - currentPick - 2) + " picks pass before your next turn (#" + pair.nextTurn + ").")
             : ". Final picks of your draft.");
-      } else if (shortlist.length > 0 && shortlist[0].gtTradeoff && shortlist[0].gtTradeoff.netGain >= 2.0) {
+      } else if (!noNextTurn && shortlist.length > 0 && shortlist[0].gtTradeoff && shortlist[0].gtTradeoff.netGain >= 2.0) {
         liveProtocol.alertType = "turn";
         liveProtocol.step = 3;
         liveProtocol.headline = "🎯 GAME THEORY PICK: Draft " + shortlist[0].name + " (" + shortlist[0].posLabel + ")";
         liveProtocol.subtext = shortlist[0].gtTradeoff.advice;
-      } else if (redAlerts.length > 0) {
+      } else if (!noNextTurn && redAlerts.length > 0) {
         liveProtocol.alertType = "critical";
         liveProtocol.step = 1;
         liveProtocol.headline = "🚨 CRITICAL CLIFF DETECTED: MUST REACH NOW";
         liveProtocol.subtext = redAlerts[0].gtTradeoff ? redAlerts[0].gtTradeoff.advice : (redAlerts[0].name + " (" + redAlerts[0].posLabel + ") sits atop a +" +
           redAlerts[0].dropoff.toFixed(1) + " VORP cliff with only " + (redAlerts[0].survivalProb * 100).toFixed(0) +
           "% odds to reach your next pick (#" + targetTurn + "). Passing forfeits irreplaceable value.");
-      } else if (shortlist.length > 0 && shortlist[0].action === "NOW OR NEVER") {
+      } else if (!noNextTurn && shortlist.length > 0 && shortlist[0].action === "NOW OR NEVER") {
         liveProtocol.alertType = "warning";
         liveProtocol.step = 2;
         liveProtocol.headline = "⚡ ON THE CLOCK: IMMINENT TARGET DISAPPEARING";
@@ -881,7 +882,7 @@
     }
 
     // Trade-offs
-    var gtData = computeTargetTradeoffs(decisionRows, phase.targetTurn, stdDev);
+    var gtData = computeTargetTradeoffs(decisionRows, phase.targetTurn, stdDev, phase.noNextTurn);
     for (var g = 0; g < availableRows.length; g++) {
       var avRow = availableRows[g];
       avRow.gtTradeoff = (gtData && gtData.tradeoffs) ? gtData.tradeoffs[avRow.name] : null;
@@ -929,7 +930,7 @@
       onTheClock: phase.onTheClock, currentPick: currentPick, targetTurn: phase.targetTurn,
       picksUntilTurn: phase.picksUntilTurn, rosterComplete: phase.rosterComplete,
       draftComplete: phase.draftComplete, myPickCount: phase.myPickCount, totalPicks: phase.totalPicks,
-      pair: pair
+      pair: pair, noNextTurn: phase.noNextTurn
     });
 
     // Result
@@ -938,7 +939,7 @@
       allRows: evaluatedRows, availableRows: availableRows,
       shortlist: shortlist, redAlerts: redAlerts,
       waitSafePlayers: waitSafePlayers.slice(0, 5), liveProtocol: liveProtocol,
-      topMatchup: getTopMatchup(decisionRows, phase.targetTurn, stdDev),
+      topMatchup: getTopMatchup(decisionRows, phase.targetTurn, stdDev, phase.noNextTurn),
       onTheClock: phase.onTheClock,
       targetTurn: phase.rosterComplete ? null : phase.targetTurn,
       currentPick: currentPick, picksUntilTurn: phase.picksUntilTurn,
@@ -1165,11 +1166,27 @@
     return badge;
   }
 
+  function buildFinalPickBadge(cand, isTop) {
+    if (isTop) {
+      return {
+        badgeText: "🏆 TOP VALUE (VORP " + cand.adjVorp.toFixed(1) + ")",
+        badgeClass: "badge-gt-winner",
+        advice: cand.name + " (" + cand.posLabel + "): Final pick — locks in top remaining value (" +
+          cand.adjVorp.toFixed(1) + " Adj VORP)."
+      };
+    }
+    return {
+      badgeText: "🎯 FINAL PICK (" + cand.adjVorp.toFixed(1) + " VORP)",
+      badgeClass: "badge-target",
+      advice: cand.name + " (" + cand.posLabel + "): Final pick option (" + cand.adjVorp.toFixed(1) + " Adj VORP)."
+    };
+  }
+
   /**
    * Evaluates Game Theory Trade-Offs automatically across all available targets.
    * Compares each candidate against the board's top VORP anchor (pTop) or the top challenger.
    */
-  function computeTargetTradeoffs(availableRows, targetTurn, stdDev) {
+  function computeTargetTradeoffs(availableRows, targetTurn, stdDev, noNextTurn) {
     var empty = { tradeoffs: {}, pTop: null, pChallenger: null, bestGTCandidate: null, topNetGain: -999 };
     if (!availableRows || !availableRows.length) return empty;
     stdDev = stdDev || 7.0;
@@ -1188,12 +1205,18 @@
     for (var j = 0; j < availableRows.length; j++) {
       var cand = availableRows[j];
       var isTop = (cand.name === pTop.name);
-      var ev = evaluateTradeoffEv(cand, isTop, pTop, pChallenger, targetTurn, stdDev, availableRows);
-      if (!isTop && ev.netGain > topNetGain) {
-        topNetGain = ev.netGain;
-        bestGTCandidate = cand;
+      var ev, badge;
+      if (noNextTurn) {
+        ev = { refPlayer: isTop ? pChallenger : pTop, netGain: 0, ev2: cand.adjVorp, cmp: null };
+        badge = buildFinalPickBadge(cand, isTop);
+      } else {
+        ev = evaluateTradeoffEv(cand, isTop, pTop, pChallenger, targetTurn, stdDev, availableRows);
+        if (!isTop && ev.netGain > topNetGain) {
+          topNetGain = ev.netGain;
+          bestGTCandidate = cand;
+        }
+        badge = buildTradeoffBadge(cand, isTop, ev.netGain, pTop, pChallenger, targetTurn);
       }
-      var badge = buildTradeoffBadge(cand, isTop, ev.netGain, pTop, pChallenger, targetTurn);
       var ref = ev.refPlayer;
       tradeoffs[cand.name] = {
         name: cand.name,
@@ -1219,7 +1242,8 @@
   /**
    * Identifies the primary strategic dilemma on the board for automated comparator display
    */
-  function getTopMatchup(availableRows, targetTurn, stdDev) {
+  function getTopMatchup(availableRows, targetTurn, stdDev, noNextTurn) {
+    if (noNextTurn) return null;
     var res = computeTargetTradeoffs(availableRows, targetTurn, stdDev);
     if (!res || !res.pTop) return null;
 
