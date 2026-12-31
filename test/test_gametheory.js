@@ -1213,6 +1213,54 @@ console.log('✓ Characterization: gradeDraft full output locked (options suppli
     rosterLimits: stdLimits
   });
   assert.strictEqual(finalRes.shortlist[0].name, 'Safe High VORP', 'Final pick ranks by adjVorp without excluding WAIT (ADP Safe)');
+  assert.strictEqual(finalRes.topMatchup, null, 'Final pick must not generate a 2-round topMatchup');
+  assert.strictEqual(finalRes.liveProtocol.headline, '🎯 ON THE CLOCK: TAKE BEST VALUE', 'Final pick protocol uses TAKE BEST VALUE');
+  assert(!finalRes.liveProtocol.subtext.includes('Turn #177'), 'Final pick protocol subtext must not cite nonexistent Turn #177');
+  assert(!finalRes.liveProtocol.subtext.includes('Urgent Low VORP'), 'Final pick protocol subtext must not recommend Urgent Low VORP');
+  assert(!finalRes.shortlist[0].gtTradeoff.advice.includes('Turn #177'), 'Final pick gtTradeoff.advice must not cite nonexistent Turn #177');
+  assert(!finalRes.shortlist[0].gtTradeoff.advice.includes('Urgent Low VORP'), 'Final pick gtTradeoff.advice must not recommend Urgent Low VORP');
+  assert.strictEqual(finalRes.shortlist[0].gtTradeoff.netGain, 0, 'Final pick gtTradeoff.netGain is 0');
+  assert.strictEqual(finalRes.shortlist[0].gtTradeoff.cmp, null, 'Final pick gtTradeoff.cmp is null');
+
+  // Final pick where highest-adjVorp player has no ADP (adp: null) alongside a lower-VORP cliff player
+  const finalNoAdpRows = [
+    { n: 'No-ADP High VORP', p: ['F'], posLabel: 'F', vorp: 30, fp: 267, adp: null, dropoff: 0 },
+    { n: 'Urgent Low VORP', p: ['F'], posLabel: 'F', vorp: 10, fp: 247, adp: 1, dropoff: 25 },
+    { n: 'F Repl', p: ['F'], posLabel: 'F', vorp: 0, fp: 237, adp: 250, dropoff: 0 }
+  ];
+  const finalNoAdpRes = GT.evaluateBoard(finalNoAdpRows, {
+    currentPick: 176,
+    slot: 1,
+    teams: 8,
+    drafted: {},
+    mine: finalMine,
+    rosterCounts: { C: 2, F: 5, D: 6, G: 2, total: 21 },
+    rosterLimits: stdLimits
+  });
+  assert.strictEqual(finalNoAdpRes.shortlist[0].name, 'No-ADP High VORP', 'Final pick ranks no-ADP high-VORP player first');
+  assert.strictEqual(finalNoAdpRes.topMatchup, null, 'Final pick with no-ADP top player has null topMatchup');
+  assert.strictEqual(finalNoAdpRes.liveProtocol.headline, '🎯 ON THE CLOCK: TAKE BEST VALUE', 'Final pick with no-ADP top player uses TAKE BEST VALUE');
+  assert(!finalNoAdpRes.liveProtocol.subtext.includes('Turn #177'), 'Final pick with no-ADP top player must not cite Turn #177');
+  assert(!finalNoAdpRes.liveProtocol.subtext.includes('Urgent Low VORP'), 'Final pick with no-ADP top player must not recommend Urgent Low VORP');
+  assert(!finalNoAdpRes.shortlist[0].gtTradeoff.advice.includes('Turn #177'), 'Final pick no-ADP advice must not cite Turn #177');
+  assert(!finalNoAdpRes.shortlist[0].gtTradeoff.advice.includes('Urgent Low VORP'), 'Final pick no-ADP advice must not recommend Urgent Low VORP');
+
+  // Direct computeTargetTradeoffs and getTopMatchup with noNextTurn = true
+  const directNoNextRows = [
+    { name: 'Safe High VORP', pos: ['F'], posLabel: 'F', adjVorp: 30, dropoff: 0, survivalProb: 1.0, adp: 200, action: 'WAIT (ADP Safe)' },
+    { name: 'Urgent Low VORP', pos: ['F'], posLabel: 'F', adjVorp: 10, dropoff: 25, survivalProb: 0.01, adp: 1, action: 'MUST REACH (Cliff)' }
+  ];
+  const directNoNext = GT.computeTargetTradeoffs(directNoNextRows, 177, 7.0, true);
+  assert.strictEqual(directNoNext.bestGTCandidate, null, 'computeTargetTradeoffs with noNextTurn=true sets bestGTCandidate to null');
+  assert.strictEqual(directNoNext.topNetGain, -999, 'computeTargetTradeoffs with noNextTurn=true sets topNetGain to -999');
+  assert.strictEqual(directNoNext.tradeoffs['Safe High VORP'].ev2, 30, 'noNextTurn=true uses cand.adjVorp for ev2');
+  assert.strictEqual(directNoNext.tradeoffs['Safe High VORP'].netGain, 0, 'noNextTurn=true sets netGain to 0');
+  assert.strictEqual(directNoNext.tradeoffs['Safe High VORP'].cmp, null, 'noNextTurn=true sets cmp to null');
+  assert(!directNoNext.tradeoffs['Safe High VORP'].badgeText.includes('SAFE TO WAIT'), 'noNextTurn=true badgeText must not say SAFE TO WAIT');
+  assert(!directNoNext.tradeoffs['Safe High VORP'].advice.includes('Turn #177'), 'noNextTurn=true advice must not cite Turn #177');
+  assert(!directNoNext.tradeoffs['Urgent Low VORP'].advice.includes('Turn #177'), 'noNextTurn=true challenger advice must not cite Turn #177');
+  assert(!directNoNext.tradeoffs['Urgent Low VORP'].advice.includes('let fall'), 'noNextTurn=true challenger advice must not say let fall');
+  assert.strictEqual(GT.getTopMatchup(directNoNextRows, 177, 7.0, true), null, 'getTopMatchup with noNextTurn=true returns null');
 
   // Off the clock with 21 of 22 players and only the final pick left (#333)
   const offClockFinalRes = GT.evaluateBoard(finalRows, {
