@@ -109,19 +109,19 @@
   "packages": [
     {
       "package": "bcp-47",
-      "version": "2.1.2",
+      "version": "3.0.1",
       "publisher": "wooorm",
       "repository": "https://github.com/wooorm/bcp-47",
-      "published": "2026-10-21",
+      "published": "2026-12-04",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     },
     {
       "package": "bcp-47-match",
-      "version": "2.0.3",
+      "version": "3.0.0",
       "publisher": "wooorm",
       "repository": "https://github.com/wooorm/bcp-47-match",
-      "published": "2022-11-15",
+      "published": "2026-12-04",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     },
@@ -131,6 +131,15 @@
       "publisher": "GitHub Actions",
       "repository": "https://github.com/expressjs/body-parser",
       "published": "2026-10-22",
+      "advisories": "none",
+      "registry": "https://registry.npmjs.org"
+    },
+    {
+      "package": "character-entities",
+      "version": "2.0.2",
+      "publisher": "wooorm",
+      "repository": "https://github.com/wooorm/character-entities",
+      "published": "2022-06-22",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     },
@@ -172,10 +181,19 @@
     },
     {
       "package": "jsdom",
-      "version": "31.0.1",
+      "version": "31.3.0",
       "publisher": "GitHub Actions",
       "repository": "https://github.com/jsdom/jsdom",
-      "published": "2026-11-13",
+      "published": "2026-12-13",
+      "advisories": "none",
+      "registry": "https://registry.npmjs.org"
+    },
+    {
+      "package": "lru-cache",
+      "version": "11.6.8",
+      "publisher": "GitHub Actions",
+      "repository": "https://github.com/isaacs/node-lru-cache",
+      "published": "2026-12-26",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     },
@@ -207,20 +225,47 @@
       "registry": "https://registry.npmjs.org"
     },
     {
+      "package": "tldts",
+      "version": "7.6.10",
+      "publisher": "GitHub Actions",
+      "repository": "https://github.com/remusao/tldts",
+      "published": "2026-12-19",
+      "advisories": "none",
+      "registry": "https://registry.npmjs.org"
+    },
+    {
+      "package": "tldts-core",
+      "version": "7.6.10",
+      "publisher": "GitHub Actions",
+      "repository": "https://github.com/remusao/tldts",
+      "published": "2026-12-19",
+      "advisories": "none",
+      "registry": "https://registry.npmjs.org"
+    },
+    {
+      "package": "tough-cookie",
+      "version": "6.1.1",
+      "publisher": "GitHub Actions",
+      "repository": "https://github.com/salesforce/tough-cookie",
+      "published": "2026-12-11",
+      "advisories": "none",
+      "registry": "https://registry.npmjs.org"
+    },
+    {
       "package": "undici",
-      "version": "8.12.4",
+      "version": "8.14.1",
       "publisher": "GitHub Actions",
       "repository": "https://github.com/nodejs/undici",
-      "published": "2026-11-05",
+      "published": "2026-12-04",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     },
     {
       "package": "whatwg-url",
-      "version": "17.3.0",
+      "version": "17.3.2",
       "publisher": "GitHub Actions",
       "repository": "https://github.com/jsdom/whatwg-url",
-      "published": "2026-10-14",
+      "published": "2026-12-13",
       "advisories": "none",
       "registry": "https://registry.npmjs.org"
     },
